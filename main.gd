@@ -1,5 +1,10 @@
 extends Node3D
 const StarObservation = preload("res://astronomy/star_observation.gd")
+const SimulationClock = preload("res://astronomy/simulation_clock.gd")
+var simulation_clock = SimulationClock.new()
+var time_label: Label
+var time_input: LineEdit
+var time_message: Label
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -51,6 +56,33 @@ func _ready() -> void:
 	reticle.text = "+"
 	reticle.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	layer.add_child(reticle)
+	var time_panel := VBoxContainer.new()
+	time_panel.position = Vector2(800, 20)
+	time_panel.custom_minimum_size.x = 450
+	layer.add_child(time_panel)
+	time_label = Label.new()
+	time_panel.add_child(time_label)
+	time_input = LineEdit.new()
+	time_input.text = simulation_clock.utc_text()
+	time_input.placeholder_text = "YYYY-MM-DDTHH:MM:SSZ"
+	time_input.text_submitted.connect(apply_utc)
+	time_panel.add_child(time_input)
+	var apply := Button.new()
+	apply.text = "Set UTC (1900–2100)"
+	apply.pressed.connect(func(): apply_utc(time_input.text))
+	time_panel.add_child(apply)
+	var pause := CheckButton.new()
+	pause.text = "Pause simulation clock"
+	pause.toggled.connect(func(value: bool): simulation_clock.paused = value)
+	time_panel.add_child(pause)
+	var rates := OptionButton.new()
+	for value in [1, 60, 3600, 86400]:
+		rates.add_item("Time speed ×%d" % value, value)
+	rates.item_selected.connect(func(index: int): simulation_clock.rate = rates.get_item_id(index))
+	time_panel.add_child(rates)
+	time_message = Label.new()
+	time_message.text = "Stars remain at catalog epoch J2000."
+	time_panel.add_child(time_message)
 	if "--capture" in OS.get_cmdline_user_args():
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("user://preview.png")
@@ -59,6 +91,13 @@ func _ready() -> void:
 
 func star_color(index: float) -> Color:
 	return Color(0.65, 0.78, 1.0).lerp(Color(1.0, 0.65, 0.35), clampf((index + 0.3) / 2.3, 0, 1))
+
+func apply_utc(value: String) -> void:
+	if simulation_clock.set_utc(value):
+		time_message.text = "UTC set. Stars remain at catalog epoch J2000."
+		time_input.release_focus()
+	else:
+		time_message.text = "Enter valid UTC: YYYY-MM-DDTHH:MM:SSZ"
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
@@ -87,6 +126,8 @@ func axis(positive: Key, negative: Key) -> float:
 	return float(Input.is_physical_key_pressed(positive)) - float(Input.is_physical_key_pressed(negative))
 
 func _process(delta: float) -> void:
+	simulation_clock.advance(delta)
+	time_label.text = "Simulation UTC  " + simulation_clock.utc_text()
 	if captured:
 		var movement := Vector3(axis(KEY_D, KEY_A), axis(KEY_SPACE, KEY_CTRL), axis(KEY_S, KEY_W))
 		observer += camera.basis * movement.limit_length() * speed * minf(delta, 0.1)
