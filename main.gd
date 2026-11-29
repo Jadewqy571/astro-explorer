@@ -1,4 +1,5 @@
 extends Node3D
+const StarObservation = preload("res://astronomy/star_observation.gd")
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -24,7 +25,7 @@ func _ready() -> void:
 	for star in stars:
 		mesh.surface_set_color(star_color(star.ci))
 		mesh.surface_set_uv(Vector2(star.mag, 1.0 if star.distance_known else 0.0))
-		mesh.surface_add_vertex(to_scene(star.position))
+		mesh.surface_add_vertex(StarObservation.to_scene(star.position))
 	mesh.surface_end()
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
@@ -55,9 +56,6 @@ func _ready() -> void:
 		get_viewport().get_texture().get_image().save_png("user://preview.png")
 		print("Preview saved to ", OS.get_user_data_dir())
 		get_tree().quit()
-
-func to_scene(values: Array) -> Vector3:
-	return Vector3(values[1], values[2], values[0])
 
 func star_color(index: float) -> Color:
 	return Color(0.65, 0.78, 1.0).lerp(Color(1.0, 0.65, 0.35), clampf((index + 0.3) / 2.3, 0, 1))
@@ -97,22 +95,13 @@ func _process(delta: float) -> void:
 	hud.text = "ASTRO EXPLORER  /  0.1\n%d real stars — HYG 4.1 / J2000\nDistance from Sun: %.3f pc   Speed: %.6f pc/s\nMagnitude limit: %.1f   FPS: %d" % [stars.size(), observer.length(), speed, limit, Engine.get_frames_per_second()]
 
 func inspect_star() -> void:
-	var best := 0.999
-	var selected: Dictionary = {}
-	var selected_distance := 0.0
-	for star in stars:
-		var relative := to_scene(star.position)
-		if star.distance_known:
-			relative -= observer
-		var alignment := relative.normalized().dot(-camera.basis.z)
-		if alignment > best:
-			best = alignment
-			selected = star
-			selected_distance = relative.length()
-	if selected.is_empty():
-		details.text = "No catalog star within 2.56 degrees of center."
+	var result := StarObservation.pick(stars, observer, -camera.basis.z, limit)
+	if result.is_empty():
+		details.text = "No visible catalog star within 2.56 degrees of center."
 	else:
+		var selected: Dictionary = result.star
+		var observation: Dictionary = result.observation
 		var distance_text := "Distance unavailable; fixed sky direction"
 		if selected.distance_known:
-			distance_text = "Observer distance: %.3f pc (catalog estimate)" % selected_distance
-		details.text = "%s / HYG %d\nRA %.5f h  Dec %.5f deg\nCatalog V magnitude %.2f\n%s" % [selected.name, selected.id, selected.ra_hours, selected.dec_degrees, selected.mag, distance_text]
+			distance_text = "Observer distance: %.3f pc (catalog estimate)" % observation.distance
+		details.text = "%s / HYG %d\nRA %.5f h  Dec %.5f deg\nCatalog V %.2f | Observed V %.2f\n%s" % [selected.name, selected.id, selected.ra_hours, selected.dec_degrees, selected.mag, observation.magnitude, distance_text]

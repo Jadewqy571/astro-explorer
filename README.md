@@ -31,6 +31,10 @@
 
 `python -m unittest discover -s tests -v`
 
+`godot --headless --path . --script tests/test_observation.gd`
+
+观测计算已抽取到 `astronomy/star_observation.gd`。F 查询按当前位置的视星等筛选候选，界面同时显示目录星等与观测星等。8 项 Godot 回归检查覆盖暗星遮挡查询、移动后星等变化、阈值边界、背向目标及未知距离处理。CPU 与 Shader 的距离下限和星等公式仍需要保持同步，尚未完成 GPU 数值输出对照。
+
 测试涵盖坐标轴、全部条目赤经赤纬反算、唯一 ID、天狼星坐标和解析视差示例。尚未完成独立星历对照。
 
 ## 开发顺序
