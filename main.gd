@@ -9,6 +9,14 @@ var pause_button: CheckButton
 const Ephemeris = preload("res://astronomy/ephemeris.gd")
 var ephemeris = Ephemeris.new()
 var ephemeris_label: Label
+const Solar = preload("res://astronomy/solar_view.gd")
+const SolarRenderer = preload("res://solar_renderer.gd")
+var solar_renderer: Node3D
+var anchor := ""
+var local_offset: Array = [0.0, 0.0, 0.0]
+var local_speed := 100.0
+var solar_status: Label
+var world_positions: Dictionary = {}
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -24,7 +32,10 @@ func _ready() -> void:
 	DisplayServer.window_set_title("Astro Explorer — HYG real stars")
 	camera = Camera3D.new()
 	camera.far = 200.0
+	camera.near = 0.00001
 	add_child(camera)
+	solar_renderer = SolarRenderer.new()
+	add_child(solar_renderer)
 	# Equatorial XYZ -> Godot (Y, Z, X), a right-handed cyclic permutation.
 	camera.look_at(Vector3(0.966, -0.259, 0.0))
 	var catalog = JSON.parse_string(FileAccess.get_file_as_string("res://data/stars.json"))
@@ -89,6 +100,28 @@ func _ready() -> void:
 	time_panel.add_child(time_message)
 	ephemeris_label = Label.new()
 	time_panel.add_child(ephemeris_label)
+	for title in ["Earth", "Moon", "Stars"]:
+		var destination := Button.new()
+		destination.text = "Near " + title if title != "Stars" else "Return to star exploration"
+		destination.pressed.connect(visit.bind(title))
+		time_panel.add_child(destination)
+	var zoom_label := Label.new()
+	zoom_label.text = "Field of view (degrees)"
+	time_panel.add_child(zoom_label)
+	var zoom := HSlider.new()
+	zoom.min_value = 2
+	zoom.max_value = 90
+	zoom.value = camera.fov
+	zoom.value_changed.connect(func(value: float): camera.fov = value)
+	time_panel.add_child(zoom)
+	solar_status = Label.new()
+	time_panel.add_child(solar_status)
+	if "--solar-check" in OS.get_cmdline_user_args():
+		simulation_clock.set_utc("2026-11-15T00:00:00Z")
+		time_input.text = simulation_clock.utc_text()
+		simulation_clock.paused = true
+		visit("Earth" if "--earth-check" in OS.get_cmdline_user_args() else "Moon")
+		zoom.value = 8
 	if "--capture" in OS.get_cmdline_user_args():
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("user://preview.png")
@@ -112,8 +145,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			speed = minf(speed * 2, 100)
+			local_speed = minf(local_speed * 2, 100000)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			speed = maxf(speed / 2, 0.000001)
+			local_speed = maxf(local_speed / 2, 0.1)
 	if event is InputEventMouseMotion and captured:
 		camera.rotate_y(-event.relative.x * 0.002)
 		camera.rotate_object_local(Vector3.RIGHT, -event.relative.y * 0.002)
@@ -123,7 +158,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				captured = false
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-			KEY_R: observer = Vector3.ZERO
+			KEY_R: visit("Stars")
 			KEY_F: inspect_star()
 			KEY_EQUAL, KEY_PLUS: limit = minf(limit + 0.5, 14)
 			KEY_MINUS: limit = maxf(limit - 0.5, 0)
@@ -141,12 +176,21 @@ func _process(delta: float) -> void:
 	else:
 		var earth: Array = ephemeris.position("earth_sun", simulation_clock.unix_seconds)
 		ephemeris_label.text = "DE440s / J2000 geometric positions\nEarth–Moon: %.3f km\nSun–Earth: %.3f km" % [ephemeris.distance_km(moon), ephemeris.distance_km(earth)]
+	world_positions = Solar.positions(ephemeris, simulation_clock.unix_seconds)
 	if captured:
 		var movement := Vector3(axis(KEY_D, KEY_A), axis(KEY_SPACE, KEY_CTRL), axis(KEY_S, KEY_W))
-		observer += camera.basis * movement.limit_length() * speed * minf(delta, 0.1)
+		var direction := camera.basis * movement.limit_length()
+		if anchor.is_empty():
+			observer += direction * speed * minf(delta, 0.1)
+		elif not world_positions.is_empty():
+			var displacement := direction * local_speed * minf(delta, 0.1)
+			local_offset = Solar.add(local_offset, [displacement.z, displacement.x, displacement.y])
+	update_solar_view()
 	material.set_shader_parameter("observer_pc", observer)
 	material.set_shader_parameter("limiting_magnitude", limit)
 	hud.text = "ASTRO EXPLORER  /  0.1\n%d real stars — HYG 4.1 / J2000\nDistance from Sun: %.3f pc   Speed: %.6f pc/s\nMagnitude limit: %.1f   FPS: %d" % [stars.size(), observer.length(), speed, limit, Engine.get_frames_per_second()]
+	if not anchor.is_empty():
+		hud.text = "ASTRO EXPLORER / SOLAR VIEW\n%d real stars — HYG 4.1 / J2000\nFollowing %s | Speed %.1f km/s\nMagnitude limit: %.1f   FPS: %d" % [stars.size(), anchor, local_speed, limit, Engine.get_frames_per_second()]
 
 func inspect_star() -> void:
 	var result := StarObservation.pick(stars, observer, -camera.basis.z, limit)
@@ -159,3 +203,44 @@ func inspect_star() -> void:
 		if selected.distance_known:
 			distance_text = "Observer distance: %.3f pc (catalog estimate)" % observation.distance
 		details.text = "%s / HYG %d\nRA %.5f h  Dec %.5f deg\nCatalog V %.2f | Observed V %.2f\n%s" % [selected.name, selected.id, selected.ra_hours, selected.dec_degrees, selected.mag, observation.magnitude, distance_text]
+
+func visit(title: String) -> void:
+	if title == "Stars":
+		anchor = ""
+		observer = Vector3.ZERO
+		return
+	var positions := Solar.positions(ephemeris, simulation_clock.unix_seconds)
+	if positions.is_empty():
+		solar_status.text = "Select a date within ephemeris coverage."
+		return
+	anchor = title
+	var other := "Earth" if title == "Moon" else "Moon"
+	var toward := Solar.scene(Solar.subtract(positions[other], positions[title])).normalized()
+	var offset: Vector3 = toward * (Solar.RADII[title] + 500.0)
+	local_offset = [float(offset.z), float(offset.x), float(offset.y)]
+	camera.look_at(toward, Vector3.UP)
+	details.text = ""
+
+func update_solar_view() -> void:
+	if world_positions.is_empty():
+		solar_renderer.update_view({}, [])
+		solar_status.text = "Solar bodies hidden: outside cache coverage."
+		return
+	var observer_km: Array = [float(observer.z)*Solar.PC_KM, float(observer.x)*Solar.PC_KM, float(observer.y)*Solar.PC_KM]
+	if not anchor.is_empty():
+		observer_km = Solar.add(world_positions[anchor], local_offset)
+		# Keep the local observer outside all solid surfaces, including after time jumps.
+		for title in world_positions:
+			var relative := Solar.scene(Solar.subtract(observer_km, world_positions[title]))
+			var minimum: float = Solar.RADII[title] + 10.0
+			if relative.length() < minimum:
+				var normal := relative.normalized() if relative.length() > 0.0 else Vector3.UP
+				var corrected := normal * minimum
+				observer_km = Solar.add(world_positions[title], [float(corrected.z), float(corrected.x), float(corrected.y)])
+		local_offset = Solar.subtract(observer_km, world_positions[anchor])
+		observer = Solar.scene([observer_km[0]/Solar.PC_KM, observer_km[1]/Solar.PC_KM, observer_km[2]/Solar.PC_KM])
+	var geometry: Dictionary = solar_renderer.update_view(world_positions, observer_km)
+	solar_status.text = "Star exploration" if anchor.is_empty() else "Following %s | %.1f km/s" % [anchor, local_speed]
+	for title in ["Earth", "Moon", "Sun"]:
+		if geometry.has(title):
+			solar_status.text += "\n%s diameter %.3f°" % [title, geometry[title].angular_degrees]
