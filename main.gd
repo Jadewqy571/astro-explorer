@@ -5,6 +5,7 @@ var simulation_clock = SimulationClock.new()
 var time_label: Label
 var time_input: LineEdit
 var time_message: Label
+var pause_button: CheckButton
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -71,10 +72,10 @@ func _ready() -> void:
 	apply.text = "Set UTC (1900–2100)"
 	apply.pressed.connect(func(): apply_utc(time_input.text))
 	time_panel.add_child(apply)
-	var pause := CheckButton.new()
-	pause.text = "Pause simulation clock"
-	pause.toggled.connect(func(value: bool): simulation_clock.paused = value)
-	time_panel.add_child(pause)
+	pause_button = CheckButton.new()
+	pause_button.text = "Pause simulation clock"
+	pause_button.toggled.connect(func(value: bool): simulation_clock.paused = value)
+	time_panel.add_child(pause_button)
 	var rates := OptionButton.new()
 	for value in [1, 60, 3600, 86400]:
 		rates.add_item("Time speed ×%d" % value, value)
@@ -127,7 +128,8 @@ func axis(positive: Key, negative: Key) -> float:
 
 func _process(delta: float) -> void:
 	simulation_clock.advance(delta)
-	time_label.text = "Simulation UTC  " + simulation_clock.utc_text()
+	pause_button.set_pressed_no_signal(simulation_clock.paused)
+	time_label.text = "Simulation UTC  " + simulation_clock.utc_text() + ("  [Paused]" if simulation_clock.paused else "")
 	if captured:
 		var movement := Vector3(axis(KEY_D, KEY_A), axis(KEY_SPACE, KEY_CTRL), axis(KEY_S, KEY_W))
 		observer += camera.basis * movement.limit_length() * speed * minf(delta, 0.1)

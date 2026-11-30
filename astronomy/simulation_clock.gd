@@ -1,13 +1,22 @@
 extends RefCounted
 ## POSIX seconds for UTC display/control. SPICE must perform UTC -> ET conversion later.
 ## This clock excludes leap-second labels and is not a TT/TDB ephemeris clock.
+const MIN_UNIX_SECONDS := -2208988800.0 # 1900-01-01T00:00:00Z
+const MAX_UNIX_SECONDS := 4133980799.0 # 2100-12-31T23:59:59Z
 var unix_seconds: float = Time.get_unix_time_from_system()
 var rate := 1.0
 var paused := false
 
 func advance(delta: float) -> void:
-	if not paused and is_finite(delta) and delta >= 0.0:
-		unix_seconds += delta * rate
+	if paused or not is_finite(delta) or delta < 0.0 or not is_finite(rate):
+		return
+	var step := delta * rate
+	if not is_finite(step):
+		return
+	var candidate := unix_seconds + step
+	unix_seconds = clampf(candidate, MIN_UNIX_SECONDS, MAX_UNIX_SECONDS)
+	if (step > 0.0 and candidate >= MAX_UNIX_SECONDS) or (step < 0.0 and candidate <= MIN_UNIX_SECONDS):
+		paused = true
 
 func utc_text() -> String:
 	return Time.get_datetime_string_from_unix_time(int(floor(unix_seconds))) + "Z"
