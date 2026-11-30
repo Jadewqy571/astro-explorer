@@ -26,6 +26,7 @@ var search_input: LineEdit
 var search_results: OptionButton
 var search_message: Label
 var matches: Array = []
+var selected_target: Dictionary = {}
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -261,6 +262,8 @@ func _process(delta: float) -> void:
 			var displacement := direction * local_speed * minf(delta, 0.1)
 			local_offset = Solar.add(local_offset, [displacement.z, displacement.x, displacement.y])
 	update_solar_view()
+	if not selected_target.is_empty():
+		aim_result(selected_target, false)
 	material.set_shader_parameter("observer_pc", observer)
 	material.set_shader_parameter("limiting_magnitude", limit)
 	hud.text = "星空探索\n%d 颗真实恒星 · HYG / J2000\n移动速度 %.2f pc/s · 视野 %.1f°" % [stars.size(), speed, camera.fov]
@@ -272,6 +275,7 @@ func inspect_star() -> void:
 	if result.is_empty():
 		details.text = "准星附近 2.56° 内没有满足亮度条件的恒星"
 	else:
+		selected_target = {"kind": "star", "name": result.star.name, "star": result.star}
 		show_star(result.star, result.observation)
 
 func show_star(selected: Dictionary, observation: Dictionary) -> void:
@@ -297,46 +301,72 @@ func search_target(query: String) -> void:
 		search_results.set_item_disabled(matches.size(), true)
 		search_message.text = "找到多个结果，请从下拉框选择"
 
-func aim_result(result: Dictionary) -> void:
+func aim_result(result: Dictionary, initial: bool = true) -> void:
+	if not initial and not anchor.is_empty() and world_positions.is_empty():
+		details.text = "日期超出星历范围，目标资料暂停更新"
+		return
 	var direction: Vector3
 	if result.kind == "star":
 		var observation := StarObservation.observe(result.star, observer)
 		direction = observation.direction
 		if direction.is_zero_approx():
-			search_message.text = "观察者与目标重合，请先移动"
+			if initial:
+				search_message.text = "观察者与目标重合，请先移动"
+			if not initial:
+				details.text = "目标方向未定义"
 			return
 		show_star(result.star, observation)
-		limit = maxf(limit, minf(14.0, observation.magnitude + 0.1))
-		zoom_slider.value = 20
-		search_message.text = "已对准 %s（可按 F 刷新资料）" % result.name
-		if observation.magnitude > 14.0:
-			search_message.text = "已对准 %s，当前亮度低于显示范围" % result.name
+		if initial:
+			limit = maxf(limit, minf(14.0, observation.magnitude + 0.1))
+			zoom_slider.value = 20
+		if initial:
+			search_message.text = "当前目标：%s · 资料实时更新" % result.name
+		if observation.magnitude > limit:
+			details.text += "\n当前亮度低于显示范围"
 	else:
 		var positions := Solar.positions(ephemeris, simulation_clock.unix_seconds)
 		if positions.is_empty():
-			search_message.text = "该日期超出太阳系星历范围"
+			if initial:
+				search_message.text = "该日期超出太阳系星历范围"
+			if not initial:
+				details.text = "目标资料暂停更新，返回覆盖范围后恢复"
 			return
 		var observer_km: Array = [float(observer.z)*Solar.PC_KM, float(observer.x)*Solar.PC_KM, float(observer.y)*Solar.PC_KM]
 		if not anchor.is_empty():
 			observer_km = Solar.add(positions[anchor], local_offset)
 		var geometry := Solar.geometry(positions[result.name], observer_km, Solar.RADII[result.name])
 		if geometry.is_empty():
-			search_message.text = "位于目标内部，请先选择右侧观测入口"
+			if initial:
+				search_message.text = "位于目标内部，请先选择右侧观测入口"
+			if not initial:
+				details.text = "目标方向未定义"
 			return
 		direction = geometry.direction
-		zoom_slider.value = clampf(geometry.angular_degrees * 4, 2, 90)
+		if initial:
+			zoom_slider.value = clampf(geometry.angular_degrees * 4, 2, 90)
 		details.text = "%s\n距中心 %.0f km\n视直径 %.3f°\nDE440s · J2000 几何位置" % [BODY_NAMES[result.name], geometry.distance, geometry.angular_degrees]
-		search_message.text = "已对准%s（当前时刻）" % BODY_NAMES[result.name]
-	release_mouse()
-	search_input.release_focus()
-	tracking_button.button_pressed = false
-	camera.look_at(direction, Vector3.RIGHT if absf(direction.dot(Vector3.UP)) > 0.999 else Vector3.UP)
+		if initial:
+			search_message.text = "当前目标：%s · 资料实时更新" % BODY_NAMES[result.name]
+	if initial:
+		selected_target = result
+		release_mouse()
+		search_input.release_focus()
+		tracking_button.button_pressed = true
+	if tracking_button.button_pressed:
+		camera.look_at(direction, Vector3.RIGHT if absf(direction.dot(Vector3.UP)) > 0.999 else Vector3.UP)
+
+func clear_target() -> void:
+	selected_target = {}
+	details.text = ""
+	search_message.text = ""
+	search_results.hide()
 
 func visit(title: String) -> void:
 	release_mouse()
 	speed_choice.select(0)
 	set_travel_speed(0)
 	if title == "Stars":
+		clear_target()
 		anchor = ""
 		observer = Vector3.ZERO
 		tracking_button.button_pressed = false
@@ -348,6 +378,7 @@ func visit(title: String) -> void:
 		solar_status.text = "请先设置星历范围内的日期"
 		return
 	anchor = title
+	clear_target()
 	var other := "Earth" if title == "Moon" else "Moon"
 	var toward := Solar.scene(Solar.subtract(positions[other], positions[title])).normalized()
 	var offset: Vector3 = toward * (Solar.RADII[title] + 500.0)
@@ -358,7 +389,10 @@ func visit(title: String) -> void:
 	details.text = ""
 
 func reset_observation() -> void:
-	visit("Stars" if anchor.is_empty() else anchor)
+	if not selected_target.is_empty():
+		aim_result(selected_target)
+	else:
+		visit("Stars" if anchor.is_empty() else anchor)
 
 func update_solar_view() -> void:
 	if world_positions.is_empty():
@@ -379,7 +413,7 @@ func update_solar_view() -> void:
 		local_offset = Solar.subtract(observer_km, world_positions[anchor])
 		observer = Solar.scene([observer_km[0]/Solar.PC_KM, observer_km[1]/Solar.PC_KM, observer_km[2]/Solar.PC_KM])
 	var geometry: Dictionary = solar_renderer.update_view(world_positions, observer_km)
-	if not anchor.is_empty() and tracking_button.button_pressed:
+	if selected_target.is_empty() and not anchor.is_empty() and tracking_button.button_pressed:
 		var target := "Earth" if anchor == "Moon" else "Moon"
 		if geometry.has(target):
 			camera.look_at(geometry[target].direction, Vector3.UP)
