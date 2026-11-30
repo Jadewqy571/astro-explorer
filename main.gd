@@ -21,6 +21,11 @@ var zoom_slider: HSlider
 var tracking_button: CheckButton
 var speed_choice: OptionButton
 const BODY_NAMES := {"Earth": "地球", "Moon": "月球", "Sun": "太阳"}
+const CatalogSearch = preload("res://astronomy/catalog_search.gd")
+var search_input: LineEdit
+var search_results: OptionButton
+var search_message: Label
+var matches: Array = []
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -74,8 +79,29 @@ func _ready() -> void:
 	hud.add_theme_font_size_override("font_size", 18)
 	ui.add_child(hud)
 	details = Label.new()
-	details.position = Vector2(24, 160)
+	details.position = Vector2(24, 228)
 	ui.add_child(details)
+	var search_row := HBoxContainer.new()
+	search_row.position = Vector2(24, 112)
+	ui.add_child(search_row)
+	search_input = LineEdit.new()
+	search_input.custom_minimum_size.x = 310
+	search_input.placeholder_text = "天狼星 / 北极星 / 月球 / 英文名"
+	search_input.text_submitted.connect(search_target)
+	search_row.add_child(search_input)
+	var search_button := Button.new()
+	search_button.text = "搜索并对准"
+	search_button.pressed.connect(func(): search_target(search_input.text))
+	search_row.add_child(search_button)
+	search_results = OptionButton.new()
+	search_results.position = Vector2(24, 154)
+	search_results.custom_minimum_size.x = 430
+	search_results.item_selected.connect(func(index: int): aim_result(matches[index]))
+	search_results.hide()
+	ui.add_child(search_results)
+	search_message = Label.new()
+	search_message.position = Vector2(24, 195)
+	ui.add_child(search_message)
 	var help := Label.new()
 	help.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
 	help.position = Vector2(24, 625)
@@ -246,12 +272,65 @@ func inspect_star() -> void:
 	if result.is_empty():
 		details.text = "准星附近 2.56° 内没有满足亮度条件的恒星"
 	else:
-		var selected: Dictionary = result.star
-		var observation: Dictionary = result.observation
-		var distance_text := "距离未知，保持目录方向"
-		if selected.distance_known:
-			distance_text = "距观察者 %.3f pc（目录估计）" % observation.distance
-		details.text = "%s / HYG %d\n赤经 %.5f h · 赤纬 %.5f°\n目录星等 %.2f · 当前星等 %.2f\n%s" % [selected.name, selected.id, selected.ra_hours, selected.dec_degrees, selected.mag, observation.magnitude, distance_text]
+		show_star(result.star, result.observation)
+
+func show_star(selected: Dictionary, observation: Dictionary) -> void:
+	var distance_text := "距离未知，保持目录方向"
+	if selected.distance_known:
+		distance_text = "距观察者 %.3f pc（目录估计）" % observation.distance
+	details.text = "%s / HYG %d\n赤经 %.5f h · 赤纬 %.5f°\n目录星等 %.2f · 当前星等 %.2f\n%s" % [selected.name, selected.id, selected.ra_hours, selected.dec_degrees, selected.mag, observation.magnitude, distance_text]
+
+func search_target(query: String) -> void:
+	matches = CatalogSearch.find(stars, query)
+	search_results.clear()
+	search_results.visible = matches.size() > 1
+	if matches.is_empty():
+		search_message.text = "未找到目标，请输入英文名或 HYG 编号"
+		return
+	for result in matches:
+		search_results.add_item(result.name)
+	if matches.size() == 1:
+		aim_result(matches[0])
+	else:
+		search_results.add_item("请选择目标（%d 个结果）" % matches.size())
+		search_results.select(matches.size())
+		search_results.set_item_disabled(matches.size(), true)
+		search_message.text = "找到多个结果，请从下拉框选择"
+
+func aim_result(result: Dictionary) -> void:
+	var direction: Vector3
+	if result.kind == "star":
+		var observation := StarObservation.observe(result.star, observer)
+		direction = observation.direction
+		if direction.is_zero_approx():
+			search_message.text = "观察者与目标重合，请先移动"
+			return
+		show_star(result.star, observation)
+		limit = maxf(limit, minf(14.0, observation.magnitude + 0.1))
+		zoom_slider.value = 20
+		search_message.text = "已对准 %s（可按 F 刷新资料）" % result.name
+		if observation.magnitude > 14.0:
+			search_message.text = "已对准 %s，当前亮度低于显示范围" % result.name
+	else:
+		var positions := Solar.positions(ephemeris, simulation_clock.unix_seconds)
+		if positions.is_empty():
+			search_message.text = "该日期超出太阳系星历范围"
+			return
+		var observer_km: Array = [float(observer.z)*Solar.PC_KM, float(observer.x)*Solar.PC_KM, float(observer.y)*Solar.PC_KM]
+		if not anchor.is_empty():
+			observer_km = Solar.add(positions[anchor], local_offset)
+		var geometry := Solar.geometry(positions[result.name], observer_km, Solar.RADII[result.name])
+		if geometry.is_empty():
+			search_message.text = "位于目标内部，请先选择右侧观测入口"
+			return
+		direction = geometry.direction
+		zoom_slider.value = clampf(geometry.angular_degrees * 4, 2, 90)
+		details.text = "%s\n距中心 %.0f km\n视直径 %.3f°\nDE440s · J2000 几何位置" % [BODY_NAMES[result.name], geometry.distance, geometry.angular_degrees]
+		search_message.text = "已对准%s（当前时刻）" % BODY_NAMES[result.name]
+	release_mouse()
+	search_input.release_focus()
+	tracking_button.button_pressed = false
+	camera.look_at(direction, Vector3.RIGHT if absf(direction.dot(Vector3.UP)) > 0.999 else Vector3.UP)
 
 func visit(title: String) -> void:
 	release_mouse()
