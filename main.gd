@@ -6,6 +6,9 @@ var time_label: Label
 var time_input: LineEdit
 var time_message: Label
 var pause_button: CheckButton
+const Ephemeris = preload("res://astronomy/ephemeris.gd")
+var ephemeris = Ephemeris.new()
+var ephemeris_label: Label
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -84,6 +87,8 @@ func _ready() -> void:
 	time_message = Label.new()
 	time_message.text = "Stars remain at catalog epoch J2000."
 	time_panel.add_child(time_message)
+	ephemeris_label = Label.new()
+	time_panel.add_child(ephemeris_label)
 	if "--capture" in OS.get_cmdline_user_args():
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("user://preview.png")
@@ -130,6 +135,12 @@ func _process(delta: float) -> void:
 	simulation_clock.advance(delta)
 	pause_button.set_pressed_no_signal(simulation_clock.paused)
 	time_label.text = "Simulation UTC  " + simulation_clock.utc_text() + ("  [Paused]" if simulation_clock.paused else "")
+	var moon: Array = ephemeris.position("moon_earth", simulation_clock.unix_seconds)
+	if moon.is_empty():
+		ephemeris_label.text = "Ephemeris outside cache coverage\n2026-11-01 to 2027-01-01 UTC"
+	else:
+		var earth: Array = ephemeris.position("earth_sun", simulation_clock.unix_seconds)
+		ephemeris_label.text = "DE440s / J2000 geometric positions\nEarth–Moon: %.3f km\nSun–Earth: %.3f km" % [ephemeris.distance_km(moon), ephemeris.distance_km(earth)]
 	if captured:
 		var movement := Vector3(axis(KEY_D, KEY_A), axis(KEY_SPACE, KEY_CTRL), axis(KEY_S, KEY_W))
 		observer += camera.basis * movement.limit_length() * speed * minf(delta, 0.1)
