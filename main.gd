@@ -17,6 +17,10 @@ var local_offset: Array = [0.0, 0.0, 0.0]
 var local_speed := 100.0
 var solar_status: Label
 var world_positions: Dictionary = {}
+var zoom_slider: HSlider
+var tracking_button: CheckButton
+var speed_choice: OptionButton
+const BODY_NAMES := {"Earth": "地球", "Moon": "月球", "Sun": "太阳"}
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -29,7 +33,7 @@ var stars: Array
 var limit := 6.5
 
 func _ready() -> void:
-	DisplayServer.window_set_title("Astro Explorer — HYG real stars")
+	DisplayServer.window_set_title("Astro Explorer — 中文观测")
 	camera = Camera3D.new()
 	camera.far = 200.0
 	camera.near = 0.00001
@@ -56,25 +60,65 @@ func _ready() -> void:
 	add_child(instance)
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"])
+	var ui := Control.new()
+	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.theme = Theme.new()
+	ui.theme.default_font = font
+	ui.theme.default_font_size = 16
+	layer.add_child(ui)
 	hud = Label.new()
 	hud.position = Vector2(24, 20)
 	hud.add_theme_font_size_override("font_size", 18)
-	layer.add_child(hud)
+	ui.add_child(hud)
 	details = Label.new()
 	details.position = Vector2(24, 160)
-	layer.add_child(details)
+	ui.add_child(details)
 	var help := Label.new()
-	help.text = "Click: mouse look | Esc: release | WASD: fly | Space/Ctrl: rise/fall\nWheel: travel speed | R: Sun origin | F: inspect center star | +/-: magnitude limit\nJ2000 catalog snapshot | distances in parsecs | brightness/color approximated"
+	help.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
 	help.position = Vector2(24, 625)
-	layer.add_child(help)
+	ui.add_child(help)
 	var reticle := Label.new()
 	reticle.text = "+"
 	reticle.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	layer.add_child(reticle)
+	ui.add_child(reticle)
 	var time_panel := VBoxContainer.new()
-	time_panel.position = Vector2(800, 20)
-	time_panel.custom_minimum_size.x = 450
-	layer.add_child(time_panel)
+	ui.add_child(time_panel)
+	time_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	time_panel.position = Vector2(826, 20)
+	time_panel.custom_minimum_size.x = 430
+	time_panel.add_theme_constant_override("separation", 6)
+	for title in ["Moon", "Earth", "Stars"]:
+		var destination := Button.new()
+		destination.text = {"Moon": "去月球附近，看地球", "Earth": "去地球附近，看月球", "Stars": "自由探索恒星"}[title]
+		destination.custom_minimum_size.y = 36
+		destination.pressed.connect(visit.bind(title))
+		time_panel.add_child(destination)
+	tracking_button = CheckButton.new()
+	tracking_button.text = "持续对准目标（拖动视角后关闭）"
+	time_panel.add_child(tracking_button)
+	var reset_view := Button.new()
+	reset_view.text = "找不到目标？重新对准并放大  ·  R"
+	reset_view.pressed.connect(reset_observation)
+	time_panel.add_child(reset_view)
+	var zoom_label := Label.new()
+	zoom_label.text = "放大 ← 视野 → 缩小（也可滚轮调整）"
+	time_panel.add_child(zoom_label)
+	zoom_slider = HSlider.new()
+	zoom_slider.min_value = 2
+	zoom_slider.max_value = 90
+	zoom_slider.step = 0.1
+	zoom_slider.value = camera.fov
+	zoom_slider.value_changed.connect(func(value: float): camera.fov = value)
+	time_panel.add_child(zoom_slider)
+	speed_choice = OptionButton.new()
+	for title in ["慢速移动", "常速移动", "快速移动"]:
+		speed_choice.add_item(title)
+	speed_choice.item_selected.connect(set_travel_speed)
+	time_panel.add_child(speed_choice)
+	set_travel_speed(0)
 	time_label = Label.new()
 	time_panel.add_child(time_label)
 	time_input = LineEdit.new()
@@ -83,37 +127,23 @@ func _ready() -> void:
 	time_input.text_submitted.connect(apply_utc)
 	time_panel.add_child(time_input)
 	var apply := Button.new()
-	apply.text = "Set UTC (1900–2100)"
+	apply.text = "应用 UTC 日期（格式：年-月-日T时:分:秒Z）"
 	apply.pressed.connect(func(): apply_utc(time_input.text))
 	time_panel.add_child(apply)
 	pause_button = CheckButton.new()
-	pause_button.text = "Pause simulation clock"
+	pause_button.text = "暂停时间"
 	pause_button.toggled.connect(func(value: bool): simulation_clock.paused = value)
 	time_panel.add_child(pause_button)
 	var rates := OptionButton.new()
 	for value in [1, 60, 3600, 86400]:
-		rates.add_item("Time speed ×%d" % value, value)
+		rates.add_item("时间流速 ×%d" % value, value)
 	rates.item_selected.connect(func(index: int): simulation_clock.rate = rates.get_item_id(index))
 	time_panel.add_child(rates)
 	time_message = Label.new()
-	time_message.text = "Stars remain at catalog epoch J2000."
+	time_message.text = "星历范围 2026-11-01 至 2027-01-01 UTC"
 	time_panel.add_child(time_message)
 	ephemeris_label = Label.new()
 	time_panel.add_child(ephemeris_label)
-	for title in ["Earth", "Moon", "Stars"]:
-		var destination := Button.new()
-		destination.text = "Near " + title if title != "Stars" else "Return to star exploration"
-		destination.pressed.connect(visit.bind(title))
-		time_panel.add_child(destination)
-	var zoom_label := Label.new()
-	zoom_label.text = "Field of view (degrees)"
-	time_panel.add_child(zoom_label)
-	var zoom := HSlider.new()
-	zoom.min_value = 2
-	zoom.max_value = 90
-	zoom.value = camera.fov
-	zoom.value_changed.connect(func(value: float): camera.fov = value)
-	time_panel.add_child(zoom)
 	solar_status = Label.new()
 	time_panel.add_child(solar_status)
 	if "--solar-check" in OS.get_cmdline_user_args():
@@ -121,7 +151,7 @@ func _ready() -> void:
 		time_input.text = simulation_clock.utc_text()
 		simulation_clock.paused = true
 		visit("Earth" if "--earth-check" in OS.get_cmdline_user_args() else "Moon")
-		zoom.value = 8
+		zoom_slider.value = 8
 	if "--capture" in OS.get_cmdline_user_args():
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("user://preview.png")
@@ -133,32 +163,51 @@ func star_color(index: float) -> Color:
 
 func apply_utc(value: String) -> void:
 	if simulation_clock.set_utc(value):
-		time_message.text = "UTC set. Stars remain at catalog epoch J2000."
+		time_message.text = "日期已应用；恒星保持 J2000 目录位置"
 		time_input.release_focus()
 	else:
-		time_message.text = "Enter valid UTC: YYYY-MM-DDTHH:MM:SSZ"
+		time_message.text = "请输入有效 UTC，例如 2026-11-15T00:00:00Z"
+
+func set_travel_speed(index: int) -> void:
+	local_speed = [10.0, 100.0, 1000.0][index]
+	speed = [0.01, 0.1, 1.0][index]
+
+func release_mouse() -> void:
+	captured = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _input(event: InputEvent) -> void:
+	# Release even if the pointer is over a UI control.
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+		release_mouse()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		release_mouse()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_LEFT:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			var focused := get_viewport().gui_get_focus_owner()
+			if focused != null:
+				focused.release_focus()
 			captured = true
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			speed = minf(speed * 2, 100)
-			local_speed = minf(local_speed * 2, 100000)
+			zoom_slider.value /= 1.15
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			speed = maxf(speed / 2, 0.000001)
-			local_speed = maxf(local_speed / 2, 0.1)
+			zoom_slider.value *= 1.15
 	if event is InputEventMouseMotion and captured:
-		camera.rotate_y(-event.relative.x * 0.002)
-		camera.rotate_object_local(Vector3.RIGHT, -event.relative.y * 0.002)
+		tracking_button.button_pressed = false
+		var sensitivity := 0.002 * camera.fov / 70.0
+		camera.rotate_y(-event.relative.x * sensitivity)
+		camera.rotate_object_local(Vector3.RIGHT, -event.relative.y * sensitivity)
 		camera.basis = camera.basis.orthonormalized()
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ESCAPE:
-				captured = false
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-			KEY_R: visit("Stars")
+				release_mouse()
+			KEY_R: reset_observation()
 			KEY_F: inspect_star()
 			KEY_EQUAL, KEY_PLUS: limit = minf(limit + 0.5, 14)
 			KEY_MINUS: limit = maxf(limit - 0.5, 0)
@@ -169,13 +218,13 @@ func axis(positive: Key, negative: Key) -> float:
 func _process(delta: float) -> void:
 	simulation_clock.advance(delta)
 	pause_button.set_pressed_no_signal(simulation_clock.paused)
-	time_label.text = "Simulation UTC  " + simulation_clock.utc_text() + ("  [Paused]" if simulation_clock.paused else "")
+	time_label.text = "UTC " + simulation_clock.utc_text() + ("  已暂停" if simulation_clock.paused else "")
 	var moon: Array = ephemeris.position("moon_earth", simulation_clock.unix_seconds)
 	if moon.is_empty():
-		ephemeris_label.text = "Ephemeris outside cache coverage\n2026-11-01 to 2027-01-01 UTC"
+		ephemeris_label.text = "日期超出星历范围，请修改 UTC 日期"
 	else:
 		var earth: Array = ephemeris.position("earth_sun", simulation_clock.unix_seconds)
-		ephemeris_label.text = "DE440s / J2000 geometric positions\nEarth–Moon: %.3f km\nSun–Earth: %.3f km" % [ephemeris.distance_km(moon), ephemeris.distance_km(earth)]
+		ephemeris_label.text = "地月距离 %.0f km · 日地距离 %.0f km" % [ephemeris.distance_km(moon), ephemeris.distance_km(earth)]
 	world_positions = Solar.positions(ephemeris, simulation_clock.unix_seconds)
 	if captured:
 		var movement := Vector3(axis(KEY_D, KEY_A), axis(KEY_SPACE, KEY_CTRL), axis(KEY_S, KEY_W))
@@ -188,30 +237,36 @@ func _process(delta: float) -> void:
 	update_solar_view()
 	material.set_shader_parameter("observer_pc", observer)
 	material.set_shader_parameter("limiting_magnitude", limit)
-	hud.text = "ASTRO EXPLORER  /  0.1\n%d real stars — HYG 4.1 / J2000\nDistance from Sun: %.3f pc   Speed: %.6f pc/s\nMagnitude limit: %.1f   FPS: %d" % [stars.size(), observer.length(), speed, limit, Engine.get_frames_per_second()]
+	hud.text = "星空探索\n%d 颗真实恒星 · HYG / J2000\n移动速度 %.2f pc/s · 视野 %.1f°" % [stars.size(), speed, camera.fov]
 	if not anchor.is_empty():
-		hud.text = "ASTRO EXPLORER / SOLAR VIEW\n%d real stars — HYG 4.1 / J2000\nFollowing %s | Speed %.1f km/s\nMagnitude limit: %.1f   FPS: %d" % [stars.size(), anchor, local_speed, limit, Engine.get_frames_per_second()]
+		hud.text = "%s附近观测\n移动速度 %.0f km/s · 视野 %.1f°\n%s" % [BODY_NAMES[anchor], local_speed, camera.fov, "目标保持居中" if tracking_button.button_pressed else "自由环顾 · 按 R 找回目标"]
 
 func inspect_star() -> void:
 	var result := StarObservation.pick(stars, observer, -camera.basis.z, limit)
 	if result.is_empty():
-		details.text = "No visible catalog star within 2.56 degrees of center."
+		details.text = "准星附近 2.56° 内没有满足亮度条件的恒星"
 	else:
 		var selected: Dictionary = result.star
 		var observation: Dictionary = result.observation
-		var distance_text := "Distance unavailable; fixed sky direction"
+		var distance_text := "距离未知，保持目录方向"
 		if selected.distance_known:
-			distance_text = "Observer distance: %.3f pc (catalog estimate)" % observation.distance
-		details.text = "%s / HYG %d\nRA %.5f h  Dec %.5f deg\nCatalog V %.2f | Observed V %.2f\n%s" % [selected.name, selected.id, selected.ra_hours, selected.dec_degrees, selected.mag, observation.magnitude, distance_text]
+			distance_text = "距观察者 %.3f pc（目录估计）" % observation.distance
+		details.text = "%s / HYG %d\n赤经 %.5f h · 赤纬 %.5f°\n目录星等 %.2f · 当前星等 %.2f\n%s" % [selected.name, selected.id, selected.ra_hours, selected.dec_degrees, selected.mag, observation.magnitude, distance_text]
 
 func visit(title: String) -> void:
+	release_mouse()
+	speed_choice.select(0)
+	set_travel_speed(0)
 	if title == "Stars":
 		anchor = ""
 		observer = Vector3.ZERO
+		tracking_button.button_pressed = false
+		zoom_slider.value = 70
+		camera.look_at(Vector3(0.966, -0.259, 0.0))
 		return
 	var positions := Solar.positions(ephemeris, simulation_clock.unix_seconds)
 	if positions.is_empty():
-		solar_status.text = "Select a date within ephemeris coverage."
+		solar_status.text = "请先设置星历范围内的日期"
 		return
 	anchor = title
 	var other := "Earth" if title == "Moon" else "Moon"
@@ -219,12 +274,17 @@ func visit(title: String) -> void:
 	var offset: Vector3 = toward * (Solar.RADII[title] + 500.0)
 	local_offset = [float(offset.z), float(offset.x), float(offset.y)]
 	camera.look_at(toward, Vector3.UP)
+	zoom_slider.value = 8 if title == "Moon" else 2
+	tracking_button.button_pressed = true
 	details.text = ""
+
+func reset_observation() -> void:
+	visit("Stars" if anchor.is_empty() else anchor)
 
 func update_solar_view() -> void:
 	if world_positions.is_empty():
 		solar_renderer.update_view({}, [])
-		solar_status.text = "Solar bodies hidden: outside cache coverage."
+		solar_status.text = "超出星历范围，天体已隐藏"
 		return
 	var observer_km: Array = [float(observer.z)*Solar.PC_KM, float(observer.x)*Solar.PC_KM, float(observer.y)*Solar.PC_KM]
 	if not anchor.is_empty():
@@ -240,7 +300,11 @@ func update_solar_view() -> void:
 		local_offset = Solar.subtract(observer_km, world_positions[anchor])
 		observer = Solar.scene([observer_km[0]/Solar.PC_KM, observer_km[1]/Solar.PC_KM, observer_km[2]/Solar.PC_KM])
 	var geometry: Dictionary = solar_renderer.update_view(world_positions, observer_km)
-	solar_status.text = "Star exploration" if anchor.is_empty() else "Following %s | %.1f km/s" % [anchor, local_speed]
+	if not anchor.is_empty() and tracking_button.button_pressed:
+		var target := "Earth" if anchor == "Moon" else "Moon"
+		if geometry.has(target):
+			camera.look_at(geometry[target].direction, Vector3.UP)
+	solar_status.text = "天体视直径"
 	for title in ["Earth", "Moon", "Sun"]:
 		if geometry.has(title):
-			solar_status.text += "\n%s diameter %.3f°" % [title, geometry[title].angular_degrees]
+			solar_status.text += "\n%s  %.3f°" % [BODY_NAMES[title], geometry[title].angular_degrees]
