@@ -7,14 +7,20 @@ static func find(stars: Array, query: String) -> Array:
 		return []
 	term = str(ALIASES.get(term, term)).to_lower()
 	var matches: Array = []
+	var exact_matches: Array = []
 	for body in ["Sun", "Earth", "Moon"]:
 		if body.to_lower() == term:
 			return [{"kind": "body", "name": body}]
 	for star in stars:
 		var name: String = star.name
-		if name.to_lower() == term or ("hyg " + str(int(star.id))) == term:
+		if ("hyg " + str(int(star.id))) == term:
 			return [{"kind": "star", "name": name, "star": star}]
-		if name.to_lower().contains(term):
+		if name.to_lower() == term:
+			exact_matches.append({"kind": "star", "name": name, "star": star})
+		elif name.to_lower().contains(term):
 			matches.append({"kind": "star", "name": name, "star": star})
+	if not exact_matches.is_empty():
+		exact_matches.sort_custom(func(a, b): return a.star.id < b.star.id)
+		return exact_matches
 	matches.sort_custom(func(a, b): return a.name.naturalnocasecmp_to(b.name) < 0)
 	return matches

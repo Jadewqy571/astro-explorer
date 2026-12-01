@@ -292,7 +292,10 @@ func search_target(query: String) -> void:
 		search_message.text = "未找到目标，请输入英文名或 HYG 编号"
 		return
 	for result in matches:
-		search_results.add_item(result.name)
+		var title: String = result.name
+		if result.kind == "star":
+			title += " · HYG %d" % result.star.id
+		search_results.add_item(title)
 	if matches.size() == 1:
 		aim_result(matches[0])
 	else:
