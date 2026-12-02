@@ -2,6 +2,8 @@
 
 基于真实天文数据的三维星空探索程序。当前交付为 0.1 恒星观测原型。
 
+开发文档：[长期路线](docs/ROADMAP.md)、[任务进度](docs/PROGRESS.md)、[工程与验证基线](docs/BASELINE.md)。统一验证入口：`python tools/verify.py`；引擎不在本机 runtime 或 PATH 时通过 `--godot` 指定。
+
 ## 运行
 
 使用 Godot 4 打开 `project.godot`，按 F5。已在 Windows / Godot 4.7.2 Compatibility 渲染器上检查启动。本机配有 runtime 时可以双击 `Start.cmd`。
