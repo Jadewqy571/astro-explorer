@@ -20,12 +20,14 @@ func _ready() -> void:
 		add_child(body)
 		bodies[title] = body
 
-func update_view(positions: Dictionary, observer: Array) -> Dictionary:
+func update_view(positions: Dictionary, observer: Array, hidden_body: String = "") -> Dictionary:
 	for body in bodies.values():
 		body.hide()
 	var visible_bodies: Array = []
 	var geometry: Dictionary = {}
 	for title in positions:
+		if title == hidden_body:
+			continue
 		var item := Solar.geometry(positions[title], observer, Solar.RADII[title])
 		if item.is_empty():
 			continue

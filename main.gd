@@ -28,6 +28,29 @@ var search_results: OptionButton
 var search_message: Label
 var matches: Array = []
 var selected_target: Dictionary = {}
+const LunarSurface = preload("res://astronomy/lunar_surface.gd")
+const BookmarkStore = preload("res://astronomy/bookmark_store.gd")
+var lunar_surface = LunarSurface.new()
+var surface_mode := false
+var surface_frame: Dictionary = {}
+var latitude := 0.0
+var longitude := 0.0
+var height_m := 2.0
+var surface_rotation := Basis.IDENTITY
+var ground: ColorRect
+var latitude_input: SpinBox
+var longitude_input: SpinBox
+var height_input: SpinBox
+var surface_info: Label
+var bookmark_name: LineEdit
+var bookmark_list: ItemList
+var bookmark_message: Label
+var bookmarks: Array = []
+var bookmark_path := "user://observations.json"
+var rates: OptionButton
+var tabs: TabContainer
+var help_label: Label
+var surface_presets: OptionButton
 
 var camera: Camera3D
 var material: ShaderMaterial
@@ -69,6 +92,16 @@ func _ready() -> void:
 	add_child(layer)
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"])
+	var ground_layer := CanvasLayer.new()
+	ground_layer.layer = 0
+	add_child(ground_layer)
+	ground = ColorRect.new()
+	ground.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ground.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ground.material = ShaderMaterial.new()
+	ground.material.shader = load("res://lunar_ground.gdshader")
+	ground.hide()
+	ground_layer.add_child(ground)
 	var ui := Control.new()
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -105,6 +138,7 @@ func _ready() -> void:
 	search_message.position = Vector2(24, 195)
 	ui.add_child(search_message)
 	var help := Label.new()
+	help_label = help
 	help.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
 	help.position = Vector2(24, 625)
 	ui.add_child(help)
@@ -112,11 +146,18 @@ func _ready() -> void:
 	reticle.text = "+"
 	reticle.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	ui.add_child(reticle)
+	tabs = TabContainer.new()
+	tabs.position = Vector2(806, 20)
+	tabs.size = Vector2(450, 680)
+	ui.add_child(tabs)
+	var scroll := ScrollContainer.new()
+	scroll.name = "观测控制"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(scroll)
 	var time_panel := VBoxContainer.new()
-	ui.add_child(time_panel)
-	time_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	time_panel.position = Vector2(826, 20)
-	time_panel.custom_minimum_size.x = 430
+	scroll.add_child(time_panel)
+	time_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	time_panel.custom_minimum_size.x = 420
 	time_panel.add_theme_constant_override("separation", 6)
 	for title in ["Moon", "Earth", "Stars"]:
 		var destination := Button.new()
@@ -172,7 +213,7 @@ func _ready() -> void:
 	pause_button.text = "暂停时间"
 	pause_button.toggled.connect(func(value: bool): simulation_clock.paused = value)
 	time_panel.add_child(pause_button)
-	var rates := OptionButton.new()
+	rates = OptionButton.new()
 	for value in [1, 60, 3600, 86400]:
 		rates.add_item("时间流速 ×%d" % value, value)
 	rates.item_selected.connect(func(index: int): simulation_clock.rate = rates.get_item_id(index))
@@ -184,12 +225,21 @@ func _ready() -> void:
 	time_panel.add_child(ephemeris_label)
 	solar_status = Label.new()
 	time_panel.add_child(solar_status)
+	build_surface_controls()
+	build_bookmark_controls()
 	if "--solar-check" in OS.get_cmdline_user_args():
 		simulation_clock.set_utc("2026-11-15T00:00:00Z")
 		time_input.text = simulation_clock.utc_text()
 		simulation_clock.paused = true
 		visit("Earth" if "--earth-check" in OS.get_cmdline_user_args() else "Moon")
 		zoom_slider.value = 8
+	if "--surface-check" in OS.get_cmdline_user_args():
+		simulation_clock.set_utc("2026-11-15T00:00:00Z")
+		simulation_clock.paused = true
+		longitude_input.value = 80
+		enter_surface()
+		look_surface("西")
+		tabs.current_tab = 1
 	if "--capture" in OS.get_cmdline_user_args():
 		await RenderingServer.frame_post_draw
 		get_viewport().get_texture().get_image().save_png("user://preview.png")
@@ -246,9 +296,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and captured:
 		tracking_button.button_pressed = false
 		var sensitivity := 0.002 * camera.fov / 70.0
-		camera.rotate_y(-event.relative.x * sensitivity)
+		camera.rotate(surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.UP, -event.relative.x * sensitivity)
 		camera.rotate_object_local(Vector3.RIGHT, -event.relative.y * sensitivity)
 		camera.basis = camera.basis.orthonormalized()
+		if surface_mode and not surface_frame.is_empty():
+			surface_rotation = local_surface_basis().inverse() * camera.basis
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -272,7 +324,7 @@ func _process(delta: float) -> void:
 		var earth: Array = ephemeris.position("earth_sun", simulation_clock.unix_seconds)
 		ephemeris_label.text = "地月距离 %.0f km · 日地距离 %.0f km" % [ephemeris.distance_km(moon), ephemeris.distance_km(earth)]
 	world_positions = Solar.positions(ephemeris, simulation_clock.unix_seconds)
-	if captured:
+	if captured and not surface_mode:
 		var movement := Vector3(axis(KEY_D, KEY_A), axis(KEY_SPACE, KEY_CTRL), axis(KEY_S, KEY_W))
 		var direction := camera.basis * movement.limit_length()
 		if anchor.is_empty():
@@ -283,14 +335,22 @@ func _process(delta: float) -> void:
 	update_solar_view()
 	if not selected_target.is_empty():
 		aim_result(selected_target, false)
+	update_surface_overlay()
 	material.set_shader_parameter("observer_pc", observer)
 	material.set_shader_parameter("limiting_magnitude", limit)
 	hud.text = "星空探索\n%d 颗真实恒星 · HYG / J2000\n移动速度 %.2f pc/s · 视野 %.1f°" % [stars.size(), speed, camera.fov]
 	if not anchor.is_empty():
 		hud.text = "%s附近观测\n移动速度 %.0f km/s · 视野 %.1f°\n%s" % [BODY_NAMES[anchor], local_speed, camera.fov, "目标保持居中" if tracking_button.button_pressed else "自由环顾 · 按 R 找回目标"]
+	if surface_mode:
+		hud.text = "月面观星 · 固定地点\n纬度 %.2f° / 经度 %.2f° · 高度 %.1f m\n视野 %.1f° · 球面地平线" % [latitude, longitude, height_m, camera.fov]
+		help_label.text = "月面模式：固定地点观测，随月球自转\n按住右键环顾 · 滚轮缩放 · 方位按钮查看东南西北\n换地点请打开“月面地点”；离开月面请选择观测入口"
+	else:
+		help_label.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
 
 func inspect_star() -> void:
-	var result := StarObservation.pick(stars, observer, -camera.basis.z, limit)
+	var horizon_up: Vector3 = surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.ZERO
+	var horizon_sine: float = surface_frame.horizon_sine if surface_mode and not surface_frame.is_empty() else -1.0
+	var result := StarObservation.pick(stars, observer, -camera.basis.z, limit, horizon_up, horizon_sine)
 	if result.is_empty():
 		details.text = "准星附近 2.56° 内没有满足亮度条件的恒星"
 	else:
@@ -375,7 +435,15 @@ func aim_result(result: Dictionary, initial: bool = true) -> void:
 		search_input.release_focus()
 		tracking_button.button_pressed = true
 	if tracking_button.button_pressed:
-		camera.look_at(direction, Vector3.RIGHT if absf(direction.dot(Vector3.UP)) > 0.999 else Vector3.UP)
+		var up: Vector3 = surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.UP
+		camera.look_at(direction, Vector3.RIGHT if absf(direction.dot(up)) > 0.999 else up)
+		if surface_mode and not surface_frame.is_empty():
+			surface_rotation = local_surface_basis().inverse() * camera.basis
+	if surface_mode and not surface_frame.is_empty():
+		var angles := LunarSurface.horizontal(direction, surface_frame)
+		details.text += "\n高度角 %.2f° · 方位角 %.2f°" % [angles.x, angles.y]
+		if direction.dot(surface_frame.up) < surface_frame.horizon_sine:
+			details.text += "\n目标中心位于地平线下"
 
 func clear_target() -> void:
 	selected_target = {}
@@ -388,6 +456,8 @@ func visit(title: String) -> void:
 	speed_choice.select(0)
 	set_travel_speed(0)
 	if title == "Stars":
+		surface_mode = false
+		ground.hide()
 		clear_target()
 		anchor = ""
 		observer = Vector3.ZERO
@@ -399,6 +469,8 @@ func visit(title: String) -> void:
 	if positions.is_empty():
 		solar_status.text = "请先设置星历范围内的日期"
 		return
+	surface_mode = false
+	ground.hide()
 	anchor = title
 	clear_target()
 	var other := "Earth" if title == "Moon" else "Moon"
@@ -413,6 +485,9 @@ func visit(title: String) -> void:
 func reset_observation() -> void:
 	if not selected_target.is_empty():
 		aim_result(selected_target)
+	elif surface_mode:
+		surface_rotation = Basis.IDENTITY
+		zoom_slider.value = 70
 	else:
 		visit("Stars" if anchor.is_empty() else anchor)
 
@@ -420,22 +495,28 @@ func update_solar_view() -> void:
 	if world_positions.is_empty():
 		solar_renderer.update_view({}, [])
 		solar_status.text = "超出星历范围，天体已隐藏"
+		surface_frame = {}
+		ground.hide()
 		return
 	var observer_km: Array = [float(observer.z)*Solar.PC_KM, float(observer.x)*Solar.PC_KM, float(observer.y)*Solar.PC_KM]
+	if surface_mode:
+		surface_frame = lunar_surface.frame(simulation_clock.unix_seconds, latitude, longitude, height_m)
+		local_offset = surface_frame.offset
+		camera.basis = local_surface_basis() * surface_rotation
 	if not anchor.is_empty():
 		observer_km = Solar.add(world_positions[anchor], local_offset)
 		# Keep the local observer outside all solid surfaces, including after time jumps.
 		for title in world_positions:
 			var relative := Solar.scene(Solar.subtract(observer_km, world_positions[title]))
 			var minimum: float = Solar.RADII[title] + 10.0
-			if relative.length() < minimum:
+			if not surface_mode and relative.length() < minimum:
 				var normal := relative.normalized() if relative.length() > 0.0 else Vector3.UP
 				var corrected := normal * minimum
 				observer_km = Solar.add(world_positions[title], [float(corrected.z), float(corrected.x), float(corrected.y)])
 		local_offset = Solar.subtract(observer_km, world_positions[anchor])
 		observer = Solar.scene([observer_km[0]/Solar.PC_KM, observer_km[1]/Solar.PC_KM, observer_km[2]/Solar.PC_KM])
-	var geometry: Dictionary = solar_renderer.update_view(world_positions, observer_km)
-	if selected_target.is_empty() and not anchor.is_empty() and tracking_button.button_pressed:
+	var geometry: Dictionary = solar_renderer.update_view(world_positions, observer_km, "Moon" if surface_mode else "")
+	if not surface_mode and selected_target.is_empty() and not anchor.is_empty() and tracking_button.button_pressed:
 		var target := "Earth" if anchor == "Moon" else "Moon"
 		if geometry.has(target):
 			camera.look_at(geometry[target].direction, Vector3.UP)
@@ -443,3 +524,234 @@ func update_solar_view() -> void:
 	for title in ["Earth", "Moon", "Sun"]:
 		if geometry.has(title):
 			solar_status.text += "\n%s  %.3f°" % [BODY_NAMES[title], geometry[title].angular_degrees]
+func build_surface_controls() -> void:
+	var panel := VBoxContainer.new()
+	panel.name = "月面地点"
+	panel.add_theme_constant_override("separation", 12)
+	tabs.add_child(panel)
+	var description := Label.new()
+	description.text = "月球球面观测 · IAU_MOON\n纬度北正南负，经度东正西负\n月面模式固定地点；右键环顾、滚轮缩放"
+	panel.add_child(description)
+	var presets := OptionButton.new()
+	surface_presets = presets
+	presets.add_item("选择预设地点，或输入自定义坐标")
+	for title in ["近侧赤道（0°，0°）", "近侧东缘（0°，80°E）", "背面赤道（0°，180°）", "北纬 45°（45°N，0°）"]:
+		presets.add_item(title)
+	panel.add_child(presets)
+	latitude_input = surface_number(panel, "纬度（度）", -90, 90, 0, 0.1)
+	longitude_input = surface_number(panel, "经度（度）", -180, 180, 0, 0.1)
+	height_input = surface_number(panel, "眼睛距平均球面高度（米）", 0, 10000, 2, 0.1)
+	presets.item_selected.connect(func(index: int):
+		if index == 0:
+			return
+		latitude_input.value = [0,0,0,45][index-1]
+		longitude_input.value = [0,80,180,0][index-1]
+		presets.select(index))
+	latitude_input.value_changed.connect(func(_value: float): presets.select(0))
+	longitude_input.value_changed.connect(func(_value: float): presets.select(0))
+	var enter := Button.new()
+	enter.text = "进入这个月面地点"
+	enter.pressed.connect(enter_surface)
+	panel.add_child(enter)
+	var directions := HBoxContainer.new()
+	for bearing in ["北", "东", "南", "西", "天顶"]:
+		var button := Button.new()
+		button.text = bearing
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(look_surface.bind(bearing))
+		directions.add_child(button)
+	panel.add_child(directions)
+	var earth_button := Button.new()
+	earth_button.text = "对准地球并查看高度角"
+	earth_button.pressed.connect(func(): search_target("地球"))
+	panel.add_child(earth_button)
+	surface_info = Label.new()
+	surface_info.text = "先选择地点，再点击进入\n采用平均球面，无山地与大气\n姿态与星历覆盖 2026-11 至 2027-01"
+	panel.add_child(surface_info)
+
+func surface_number(panel: Control, title: String, minimum: float, maximum: float, value: float, step: float) -> SpinBox:
+	var label := Label.new()
+	label.text = title
+	panel.add_child(label)
+	var input := SpinBox.new()
+	input.min_value = minimum
+	input.max_value = maximum
+	input.step = step
+	input.value = value
+	panel.add_child(input)
+	return input
+
+func local_surface_basis() -> Basis:
+	return Basis(surface_frame.east, surface_frame.up, -surface_frame.north).orthonormalized()
+
+func enter_surface() -> void:
+	var next_frame := lunar_surface.frame(simulation_clock.unix_seconds, latitude_input.value, longitude_input.value, height_input.value)
+	if next_frame.is_empty():
+		surface_info.text = "日期超出覆盖范围，请先修改观测时间"
+		return
+	release_mouse()
+	clear_target()
+	latitude = latitude_input.value
+	longitude = longitude_input.value
+	height_m = height_input.value
+	surface_mode = true
+	surface_frame = next_frame
+	anchor = "Moon"
+	local_offset = next_frame.offset
+	surface_rotation = Basis.IDENTITY.rotated(Vector3.RIGHT, deg_to_rad(15))
+	tracking_button.button_pressed = false
+	zoom_slider.value = 70
+	world_positions = Solar.positions(ephemeris, simulation_clock.unix_seconds)
+	update_solar_view()
+	update_surface_overlay()
+
+func look_surface(bearing: String) -> void:
+	if not surface_mode or surface_frame.is_empty():
+		surface_info.text = "请先进入月面地点"
+		return
+	tracking_button.button_pressed = false
+	var direction: Vector3 = {"北":surface_frame.north,"东":surface_frame.east,"南":-surface_frame.north,"西":-surface_frame.east,"天顶":surface_frame.up}[bearing]
+	camera.look_at(direction, surface_frame.north if bearing == "天顶" else surface_frame.up)
+	surface_rotation = local_surface_basis().inverse() * camera.basis
+
+func update_surface_overlay() -> void:
+	ground.visible = surface_mode and not surface_frame.is_empty() and not world_positions.is_empty()
+	if not ground.visible:
+		return
+	ground.material.set_shader_parameter("camera_basis", camera.basis)
+	ground.material.set_shader_parameter("up_direction", surface_frame.up)
+	ground.material.set_shader_parameter("horizon_sine", surface_frame.horizon_sine)
+	ground.material.set_shader_parameter("tangent_half_fov", tan(deg_to_rad(camera.fov) / 2))
+	var size := get_viewport().get_visible_rect().size
+	ground.material.set_shader_parameter("aspect", size.x / size.y)
+	var angles := LunarSurface.horizontal(-camera.basis.z, surface_frame)
+	surface_info.text = "月面 %.2f°N / %.2f°E · %.1f m\n朝向 %.1f°（北 0°，东 90°）\n仰角 %.1f° · 球面地平线 %.3f°\n平均球面，无山地；IAU_MOON 姿态" % [latitude, longitude, height_m, angles.y, angles.x, rad_to_deg(asin(surface_frame.horizon_sine))]
+	for title in ["Earth", "Sun"]:
+		var relative := Solar.scene(Solar.subtract(Solar.subtract(world_positions[title], world_positions.Moon), local_offset))
+		var horizontal := LunarSurface.horizontal(relative, surface_frame)
+		surface_info.text += "\n%s中心：高度 %.2f° / 方位 %.2f°" % [BODY_NAMES[title], horizontal.x, horizontal.y]
+
+func build_bookmark_controls() -> void:
+	var panel := VBoxContainer.new()
+	panel.name = "观测书签"
+	panel.add_theme_constant_override("separation", 12)
+	tabs.add_child(panel)
+	var label := Label.new()
+	label.text = "保存地点、时间、视角、目标和跟踪状态\n书签保存在本机，下次打开仍可恢复"
+	panel.add_child(label)
+	bookmark_name = LineEdit.new()
+	bookmark_name.placeholder_text = "为这次观测起个名字"
+	bookmark_name.max_length = 80
+	panel.add_child(bookmark_name)
+	var save := Button.new()
+	save.text = "保存当前观测"
+	save.pressed.connect(save_bookmark)
+	panel.add_child(save)
+	bookmark_list = ItemList.new()
+	bookmark_list.custom_minimum_size = Vector2(400, 300)
+	panel.add_child(bookmark_list)
+	var restore := Button.new()
+	restore.text = "恢复选中的观测"
+	restore.pressed.connect(restore_selected_bookmark)
+	panel.add_child(restore)
+	bookmark_message = Label.new()
+	bookmark_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	panel.add_child(bookmark_message)
+	reload_bookmarks()
+
+func reload_bookmarks() -> void:
+	var result := BookmarkStore.read_file(bookmark_path)
+	bookmark_list.clear()
+	bookmarks = result.items
+	if not result.ok:
+		bookmark_message.text = "书签文件无法读取，已保留原文件"
+		return
+	for item in bookmarks:
+		bookmark_list.add_item(item.name + " · " + Time.get_datetime_string_from_unix_time(int(item.stamp)))
+
+func capture_bookmark(title: String) -> Dictionary:
+	var rotation := surface_rotation.get_rotation_quaternion() if surface_mode else camera.basis.get_rotation_quaternion()
+	return {"name": title, "stamp": simulation_clock.unix_seconds, "rate": simulation_clock.rate, "paused": simulation_clock.paused,
+		"anchor": anchor, "observer": [float(observer.x),float(observer.y),float(observer.z)], "offset": local_offset.duplicate(),
+		"rotation": [rotation.x,rotation.y,rotation.z,rotation.w], "fov": camera.fov, "limit": limit,
+		"speed": speed, "local_speed": local_speed, "surface": surface_mode, "lat": latitude, "lon": longitude, "height": height_m,
+		"tracking": tracking_button.button_pressed, "target_kind": selected_target.get("kind", ""),
+		"target_name": selected_target.get("name", ""), "target_id": selected_target.get("star", {}).get("id", 0)}
+
+func save_bookmark() -> void:
+	var title := bookmark_name.text.strip_edges()
+	if title.is_empty():
+		bookmark_message.text = "请填写书签名称"
+		return
+	var stored := BookmarkStore.read_file(bookmark_path)
+	if not stored.ok:
+		bookmark_message.text = "书签文件无法读取，原文件已保留"
+		return
+	var items: Array = stored.items
+	items.append(capture_bookmark(title))
+	var error := BookmarkStore.write_file(bookmark_path, items)
+	if error != OK:
+		bookmark_message.text = "保存失败：" + error_string(error)
+		return
+	reload_bookmarks()
+	bookmark_list.select(bookmarks.size()-1)
+	bookmark_message.text = "已保存：" + title
+
+func restore_selected_bookmark() -> void:
+	var selected := bookmark_list.get_selected_items()
+	if selected.is_empty():
+		bookmark_message.text = "请先选择一个书签"
+		return
+	restore_bookmark(bookmarks[selected[0]])
+
+func restore_bookmark(item: Dictionary) -> bool:
+	if not BookmarkStore.valid(item):
+		bookmark_message.text = "书签内容无效，当前观测保持原样"
+		return false
+	if (item.surface or not item.anchor.is_empty() or item.target_kind == "body") and Solar.positions(ephemeris, item.stamp).is_empty():
+		bookmark_message.text = "书签日期超出当前星历覆盖范围"
+		return false
+	var target: Dictionary = {}
+	if item.target_kind == "star":
+		var found := CatalogSearch.find(stars, "HYG %d" % item.target_id)
+		if found.is_empty():
+			bookmark_message.text = "书签中的恒星在当前目录中不存在"
+			return false
+		target = found[0]
+	elif item.target_kind == "body":
+		target = {"kind":"body", "name":item.target_name}
+	release_mouse()
+	simulation_clock.unix_seconds = item.stamp
+	simulation_clock.rate = item.rate
+	simulation_clock.paused = item.paused
+	anchor = item.anchor
+	observer = Vector3(item.observer[0],item.observer[1],item.observer[2])
+	local_offset = item.offset.duplicate()
+	surface_mode = item.surface
+	latitude = item.lat
+	longitude = item.lon
+	height_m = item.height
+	latitude_input.value = latitude
+	longitude_input.value = longitude
+	height_input.value = height_m
+	var q: Array = item.rotation
+	var basis := Basis(Quaternion(q[0],q[1],q[2],q[3]).normalized())
+	surface_rotation = basis
+	camera.basis = basis
+	zoom_slider.value = item.fov
+	limit = item.limit
+	speed = item.speed
+	local_speed = item.local_speed
+	for index in range(3):
+		if is_equal_approx(local_speed, [10.0,100.0,1000.0][index]):
+			speed_choice.select(index)
+	rates.select([1,60,3600,86400].find(int(item.rate)))
+	tracking_button.button_pressed = item.tracking
+	selected_target = target
+	details.text = ""
+	search_message.text = ""
+	search_results.hide()
+	time_input.text = simulation_clock.utc_text()
+	_process(0)
+	bookmark_message.text = "已恢复：" + item.name
+	return true
