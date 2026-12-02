@@ -4,6 +4,7 @@ const SimulationClock = preload("res://astronomy/simulation_clock.gd")
 var simulation_clock = SimulationClock.new()
 var time_label: Label
 var time_input: LineEdit
+var day_buttons: Array[Button] = []
 var time_message: Label
 var pause_button: CheckButton
 const Ephemeris = preload("res://astronomy/ephemeris.gd")
@@ -157,6 +158,16 @@ func _ready() -> void:
 	apply.text = "应用 UTC 日期（格式：年-月-日T时:分:秒Z）"
 	apply.pressed.connect(func(): apply_utc(time_input.text))
 	time_panel.add_child(apply)
+	var day_row := HBoxContainer.new()
+	for direction in [-1, 1]:
+		var button := Button.new()
+		button.text = "前一天" if direction == -1 else "后一天"
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.tooltip_text = "从当前模拟时间移动一天，保持时分秒、暂停与时间倍率"
+		button.pressed.connect(shift_observation_day.bind(direction))
+		day_row.add_child(button)
+		day_buttons.append(button)
+	time_panel.add_child(day_row)
 	pause_button = CheckButton.new()
 	pause_button.text = "暂停时间"
 	pause_button.toggled.connect(func(value: bool): simulation_clock.paused = value)
@@ -194,6 +205,14 @@ func apply_utc(value: String) -> void:
 		time_input.release_focus()
 	else:
 		time_message.text = "请输入有效 UTC，例如 2026-11-15T00:00:00Z"
+
+func shift_observation_day(direction: int) -> void:
+	if not simulation_clock.shift_day(direction):
+		time_message.text = "日期移动超出 1900–2100 年范围"
+		return
+	time_input.text = simulation_clock.utc_text()
+	time_input.release_focus()
+	time_message.text = "已从当前模拟时间移动一天"
 
 func set_travel_speed(index: int) -> void:
 	local_speed = [10.0, 100.0, 1000.0][index]

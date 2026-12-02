@@ -21,6 +21,15 @@ func advance(delta: float) -> void:
 func utc_text() -> String:
 	return Time.get_datetime_string_from_unix_time(int(floor(unix_seconds))) + "Z"
 
+func shift_day(direction: int) -> bool:
+	if direction != -1 and direction != 1:
+		return false
+	var candidate := unix_seconds + direction * 86400.0
+	if candidate < MIN_UNIX_SECONDS or candidate > MAX_UNIX_SECONDS:
+		return false
+	unix_seconds = candidate
+	return true
+
 func set_utc(text: String) -> bool:
 	var pattern := RegEx.new()
 	pattern.compile("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
