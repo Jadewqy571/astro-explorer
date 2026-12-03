@@ -1,6 +1,32 @@
 extends RefCounted
 const VERSION := 1
 
+static func name_exists(items: Array, title: String, except_index: int = -1) -> bool:
+	for index in range(items.size()):
+		if index != except_index and items[index].name.strip_edges().to_lower() == title.strip_edges().to_lower():
+			return true
+	return false
+
+static func edit_file(path: String, expected: Array, index: int, title: String, remove: bool) -> Error:
+	var current := read_file(path)
+	if not current.ok:
+		return ERR_FILE_CORRUPT
+	if current.items != expected:
+		return ERR_BUSY
+	if index < 0 or index >= current.items.size():
+		return ERR_INVALID_PARAMETER
+	var items: Array = current.items
+	if remove:
+		items.remove_at(index)
+	else:
+		title = title.strip_edges()
+		if title.is_empty() or title.length() > 80:
+			return ERR_INVALID_PARAMETER
+		if name_exists(items, title, index):
+			return ERR_ALREADY_EXISTS
+		items[index].name = title
+	return write_file(path, items)
+
 static func finite_array(value: Variant, count: int) -> bool:
 	if not value is Array or value.size() != count:
 		return false

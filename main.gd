@@ -21,6 +21,9 @@ var local_offset: Array = [0.0, 0.0, 0.0]
 var local_speed := 100.0
 var solar_status: Label
 var observation_status: Label
+var bookmark_delete_dialog: ConfirmationDialog
+var pending_bookmarks: Array = []
+var pending_bookmark_index := -1
 var target_status: Label
 var tracking_applied := false
 var world_positions: Dictionary = {}
@@ -704,6 +707,27 @@ func build_bookmark_controls() -> void:
 	restore.text = "恢复选中的观测"
 	restore.pressed.connect(restore_selected_bookmark)
 	panel.add_child(restore)
+	var actions := HBoxContainer.new()
+	panel.add_child(actions)
+	var rename := Button.new()
+	rename.text = "用输入名称重命名"
+	rename.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rename.pressed.connect(rename_selected_bookmark)
+	actions.add_child(rename)
+	var remove := Button.new()
+	remove.text = "删除选中书签…"
+	remove.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	remove.pressed.connect(request_delete_bookmark)
+	actions.add_child(remove)
+	bookmark_delete_dialog = ConfirmationDialog.new()
+	bookmark_delete_dialog.title = "确认删除书签"
+	bookmark_delete_dialog.ok_button_text = "删除"
+	bookmark_delete_dialog.cancel_button_text = "取消"
+	bookmark_delete_dialog.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bookmark_delete_dialog.get_label().custom_minimum_size.x = 420
+	bookmark_delete_dialog.confirmed.connect(confirm_delete_bookmark)
+	bookmark_delete_dialog.canceled.connect(func(): pending_bookmark_index = -1; pending_bookmarks = [])
+	panel.add_child(bookmark_delete_dialog)
 	bookmark_message = Label.new()
 	bookmark_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	panel.add_child(bookmark_message)
@@ -738,6 +762,9 @@ func save_bookmark() -> void:
 		bookmark_message.text = "书签文件无法读取，原文件已保留"
 		return
 	var items: Array = stored.items
+	if BookmarkStore.name_exists(items, title):
+		bookmark_message.text = "名称已存在，请换一个名称"
+		return
 	items.append(capture_bookmark(title))
 	var error := BookmarkStore.write_file(bookmark_path, items)
 	if error != OK:
@@ -746,6 +773,48 @@ func save_bookmark() -> void:
 	reload_bookmarks()
 	bookmark_list.select(bookmarks.size()-1)
 	bookmark_message.text = "已保存：" + title
+
+func rename_selected_bookmark() -> void:
+	var selected := bookmark_list.get_selected_items()
+	if selected.is_empty():
+		bookmark_message.text = "请先选择一个书签"
+		return
+	finish_bookmark_edit(BookmarkStore.edit_file(bookmark_path, bookmarks, selected[0], bookmark_name.text, false), "已重命名", selected[0])
+
+func request_delete_bookmark() -> void:
+	var selected := bookmark_list.get_selected_items()
+	if selected.is_empty():
+		bookmark_message.text = "请先选择一个书签"
+		return
+	release_mouse()
+	pending_bookmarks = bookmarks.duplicate(true)
+	pending_bookmark_index = selected[0]
+	bookmark_delete_dialog.dialog_text = "删除“%s”？\n只删除这条书签，不改变当前观测。" % bookmarks[selected[0]].name
+	bookmark_delete_dialog.popup_centered(Vector2i(500, 160))
+
+func confirm_delete_bookmark() -> void:
+	if pending_bookmark_index < 0:
+		return
+	var error := BookmarkStore.edit_file(bookmark_path, pending_bookmarks, pending_bookmark_index, "", true)
+	pending_bookmark_index = -1
+	pending_bookmarks = []
+	finish_bookmark_edit(error, "已删除书签")
+
+func finish_bookmark_edit(error: Error, success: String, selected: int = -1) -> void:
+	if error == ERR_BUSY:
+		reload_bookmarks()
+		bookmark_message.text = "文件已被其他操作修改，已刷新；请重新选择书签"
+	elif error == ERR_ALREADY_EXISTS:
+		bookmark_message.text = "名称已存在，请换一个名称"
+	elif error == ERR_INVALID_PARAMETER:
+		bookmark_message.text = "请选择书签并填写 1–80 字的名称"
+	elif error != OK:
+		bookmark_message.text = "修改失败：" + error_string(error)
+	else:
+		reload_bookmarks()
+		if selected >= 0 and selected < bookmarks.size():
+			bookmark_list.select(selected)
+		bookmark_message.text = success
 
 func restore_selected_bookmark() -> void:
 	var selected := bookmark_list.get_selected_items()
