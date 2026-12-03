@@ -1,4 +1,7 @@
 extends Node3D
+const QuickHelp = preload("res://ui/quick_help.gd")
+var onboarding_path := "user://onboarding.cfg"
+var help_tab: ScrollContainer
 const StarObservation = preload("res://astronomy/star_observation.gd")
 const SimulationClock = preload("res://astronomy/simulation_clock.gd")
 var simulation_clock = SimulationClock.new()
@@ -240,6 +243,9 @@ func _ready() -> void:
 	time_panel.add_child(solar_status)
 	build_surface_controls()
 	build_bookmark_controls()
+	help_tab = QuickHelp.build(tabs, onboarding_path)
+	if QuickHelp.should_open(onboarding_path):
+		tabs.current_tab = help_tab.get_index()
 	if "--solar-check" in OS.get_cmdline_user_args():
 		simulation_clock.set_utc("2026-11-15T00:00:00Z")
 		time_input.text = simulation_clock.utc_text()
@@ -286,6 +292,10 @@ func release_mouse() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F1:
+		release_mouse()
+		tabs.current_tab = help_tab.get_index()
+		get_viewport().set_input_as_handled()
 	# Release even if the pointer is over a UI control.
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
 		release_mouse()
