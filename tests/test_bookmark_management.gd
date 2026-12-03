@@ -69,6 +69,15 @@ func run() -> void:
 	app.bookmark_name.text = "Unique"
 	app.rename_selected_bookmark()
 	check(Store.read_file(path).items[1].name == "Unique", "Existing version 1 duplicate names remain manageable")
+	var live: Dictionary = app.capture_bookmark("unchanged")
+	var external: Array = Store.read_file(path).items
+	external[1].fov = 30
+	Store.write_file(path, external)
+	app.restore_selected_bookmark()
+	check(app.capture_bookmark("unchanged") == live and "重新选择" in app.bookmark_message.text, "Stale restore refreshes without changing observation")
+	app.bookmark_list.select(1)
+	app.restore_selected_bookmark()
+	check(app.camera.fov == 30, "Reselection restores updated record")
 	var saved_text := FileAccess.get_file_as_string(path)
 	DirAccess.make_dir_absolute(path + ".tmp")
 	check(Store.edit_file(path, app.bookmarks, 0, "Fail write", false) != OK, "Write failure returned")
@@ -77,6 +86,10 @@ func run() -> void:
 	var corrupt := FileAccess.open(path, FileAccess.WRITE)
 	corrupt.store_string("broken")
 	corrupt.close()
+	app.bookmark_list.select(0)
+	live = app.capture_bookmark("unchanged")
+	app.restore_selected_bookmark()
+	check(app.capture_bookmark("unchanged") == live and "无法读取" in app.bookmark_message.text, "Corrupt file blocks restore without changing observation")
 	check(Store.edit_file(path, app.bookmarks, 0, "", true) == ERR_FILE_CORRUPT and FileAccess.get_file_as_string(path) == "broken", "Corrupt file preserved")
 	for suffix in ["", ".bak", ".tmp"]:
 		if FileAccess.file_exists(path + suffix):

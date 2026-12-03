@@ -821,6 +821,14 @@ func restore_selected_bookmark() -> void:
 	if selected.is_empty():
 		bookmark_message.text = "请先选择一个书签"
 		return
+	var current := BookmarkStore.read_file(bookmark_path)
+	if not current.ok:
+		bookmark_message.text = "书签文件无法读取，当前观测保持原样"
+		return
+	if current.items != bookmarks:
+		reload_bookmarks()
+		bookmark_message.text = "文件已被其他操作修改，已刷新；请重新选择书签"
+		return
 	restore_bookmark(bookmarks[selected[0]])
 
 func restore_bookmark(item: Dictionary) -> bool:
