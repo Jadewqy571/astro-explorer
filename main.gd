@@ -17,6 +17,7 @@ var anchor := ""
 var local_offset: Array = [0.0, 0.0, 0.0]
 var local_speed := 100.0
 var solar_status: Label
+var observation_status: Label
 var world_positions: Dictionary = {}
 var zoom_slider: HSlider
 var tracking_button: CheckButton
@@ -137,6 +138,10 @@ func _ready() -> void:
 	search_message = Label.new()
 	search_message.position = Vector2(24, 195)
 	ui.add_child(search_message)
+	observation_status = Label.new()
+	observation_status.position = Vector2(24, 540)
+	observation_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(observation_status)
 	var help := Label.new()
 	help_label = help
 	help.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
@@ -324,6 +329,10 @@ func _process(delta: float) -> void:
 		var earth: Array = ephemeris.position("earth_sun", simulation_clock.unix_seconds)
 		ephemeris_label.text = "地月距离 %.0f km · 日地距离 %.0f km" % [ephemeris.distance_km(moon), ephemeris.distance_km(earth)]
 	world_positions = Solar.positions(ephemeris, simulation_clock.unix_seconds)
+	observation_status.text = "UTC %s\n%s · 时间倍率 ×%d\n%s · 恒星固定 J2000" % [
+		simulation_clock.utc_text(), "已暂停" if simulation_clock.paused else "时间运行中",
+		int(simulation_clock.rate), "超出星历范围：太阳系天体已隐藏" if world_positions.is_empty() else "太阳系星历有效"]
+	observation_status.modulate = Color(1.0, 0.75, 0.4) if world_positions.is_empty() else Color.WHITE
 	if captured and not surface_mode:
 		var movement := Vector3(axis(KEY_D, KEY_A), axis(KEY_SPACE, KEY_CTRL), axis(KEY_S, KEY_W))
 		var direction := camera.basis * movement.limit_length()
