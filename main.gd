@@ -18,6 +18,8 @@ var local_offset: Array = [0.0, 0.0, 0.0]
 var local_speed := 100.0
 var solar_status: Label
 var observation_status: Label
+var target_status: Label
+var tracking_applied := false
 var world_positions: Dictionary = {}
 var zoom_slider: HSlider
 var tracking_button: CheckButton
@@ -142,6 +144,12 @@ func _ready() -> void:
 	observation_status.position = Vector2(24, 540)
 	observation_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(observation_status)
+	target_status = Label.new()
+	target_status.position = Vector2(24, 510)
+	target_status.size.x = 750
+	target_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	target_status.mouse_filter = Control.MOUSE_FILTER_PASS
+	ui.add_child(target_status)
 	var help := Label.new()
 	help_label = help
 	help.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
@@ -341,20 +349,41 @@ func _process(delta: float) -> void:
 		elif not world_positions.is_empty():
 			var displacement := direction * local_speed * minf(delta, 0.1)
 			local_offset = Solar.add(local_offset, [displacement.z, displacement.x, displacement.y])
+	tracking_applied = false
 	update_solar_view()
 	if not selected_target.is_empty():
 		aim_result(selected_target, false)
+	update_target_status()
 	update_surface_overlay()
 	material.set_shader_parameter("observer_pc", observer)
 	material.set_shader_parameter("limiting_magnitude", limit)
 	hud.text = "星空探索\n%d 颗真实恒星 · HYG / J2000\n移动速度 %.2f pc/s · 视野 %.1f°" % [stars.size(), speed, camera.fov]
 	if not anchor.is_empty():
-		hud.text = "%s附近观测\n移动速度 %.0f km/s · 视野 %.1f°\n%s" % [BODY_NAMES[anchor], local_speed, camera.fov, "目标保持居中" if tracking_button.button_pressed else "自由环顾 · 按 R 找回目标"]
+		hud.text = "%s附近观测\n移动速度 %.0f km/s · 视野 %.1f°\n按住右键环顾 · 按 R 重新对准" % [BODY_NAMES[anchor], local_speed, camera.fov]
 	if surface_mode:
 		hud.text = "月面观星 · 固定地点\n纬度 %.2f° / 经度 %.2f° · 高度 %.1f m\n视野 %.1f° · 球面地平线" % [latitude, longitude, height_m, camera.fov]
 		help_label.text = "月面模式：固定地点观测，随月球自转\n按住右键环顾 · 滚轮缩放 · 方位按钮查看东南西北\n换地点请打开“月面地点”；离开月面请选择观测入口"
 	else:
 		help_label.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
+
+func update_target_status() -> void:
+	var title := ""
+	if not selected_target.is_empty():
+		title = BODY_NAMES[selected_target.name] if selected_target.kind == "body" else str(selected_target.name)
+		if title.is_empty() and selected_target.kind == "star":
+			title = "HYG %d" % selected_target.star.id
+	elif not surface_mode and not anchor.is_empty():
+		title = "地球" if anchor == "Moon" else "月球"
+	var state := "未选择目标 · 可搜索天体"
+	if not title.is_empty():
+		if not tracking_button.button_pressed:
+			state = "自由环顾 · 按 R 恢复对准"
+		elif tracking_applied:
+			state = "持续对准（不代表目标可见）"
+		else:
+			state = "对准暂不可用：方向或星历无效"
+	target_status.text = state if title.is_empty() else "目标：%s · %s" % [title, state]
+	target_status.tooltip_text = target_status.text
 
 func inspect_star() -> void:
 	var horizon_up: Vector3 = surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.ZERO
@@ -446,6 +475,7 @@ func aim_result(result: Dictionary, initial: bool = true) -> void:
 	if tracking_button.button_pressed:
 		var up: Vector3 = surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.UP
 		camera.look_at(direction, Vector3.RIGHT if absf(direction.dot(up)) > 0.999 else up)
+		tracking_applied = true
 		if surface_mode and not surface_frame.is_empty():
 			surface_rotation = local_surface_basis().inverse() * camera.basis
 	if surface_mode and not surface_frame.is_empty():
@@ -529,6 +559,7 @@ func update_solar_view() -> void:
 		var target := "Earth" if anchor == "Moon" else "Moon"
 		if geometry.has(target):
 			camera.look_at(geometry[target].direction, Vector3.UP)
+			tracking_applied = true
 	solar_status.text = "天体视直径"
 	for title in ["Earth", "Moon", "Sun"]:
 		if geometry.has(title):
