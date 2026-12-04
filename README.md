@@ -62,6 +62,8 @@
 
 ## 验证
 
+`python tools/verify.py` 也会依次启动两个独立 Godot 进程，执行“首次引导 → 月面观测 → 跟踪地球 → 后一天 → 保存 → 退出 → 新进程恢复”。检查本机引导偏好、月面位置、UTC、暂停、视野、局部相机旋转及地球跟踪。数据位于 Python 创建的独立临时目录，完成后清理，不读取或写入用户书签。第一阶段失败时不运行恢复阶段。该流程通过程序接口驱动，不代替真人鼠标键盘及图形体验验收。
+
 `python -m unittest discover -s tests -v`
 
 `godot --headless --path . --script tests/test_observation.gd`

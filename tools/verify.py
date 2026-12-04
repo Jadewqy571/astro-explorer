@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,6 +57,18 @@ def main():
         print(f"{'PASS' if result['passed'] else 'FAIL'} {name} ({result['seconds']:.3f}s)", flush=True)
         if not result["passed"]:
             print(result["output"], flush=True)
+    # Each phase is a fresh engine process; isolated files never touch user bookmarks.
+    with tempfile.TemporaryDirectory(prefix="astro-restart-") as directory:
+        bookmark = str(Path(directory) / "observations.json")
+        for phase in ("save", "restore"):
+            command = [engine, "--headless", "--path", str(ROOT), "--script",
+                       str(ROOT / "tests" / "restart_workflow.gd"), "--", phase, bookmark]
+            result = run_check("restart/" + phase, command, args.timeout)
+            results.append(result)
+            print(f"{'PASS' if result['passed'] else 'FAIL'} restart/{phase} ({result['seconds']:.3f}s)", flush=True)
+            if not result["passed"]:
+                print(result["output"], flush=True)
+                break
     failed = sum(not r["passed"] for r in results)
     print(f"{len(results) - failed}/{len(results)} groups passed")
     if args.report:
