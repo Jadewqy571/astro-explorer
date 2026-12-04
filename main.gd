@@ -1,4 +1,7 @@
 extends Node3D
+const HorizonMarkers = preload("res://ui/horizon_markers.gd")
+var horizon_markers: Control
+var show_directions: CheckButton
 const QuickHelp = preload("res://ui/quick_help.gd")
 var onboarding_path := "user://onboarding.cfg"
 var help_tab: ScrollContainer
@@ -118,6 +121,8 @@ func _ready() -> void:
 	ui.theme.default_font = font
 	ui.theme.default_font_size = 16
 	layer.add_child(ui)
+	horizon_markers = HorizonMarkers.new()
+	ui.add_child(horizon_markers)
 	hud = Label.new()
 	hud.position = Vector2(24, 20)
 	hud.add_theme_font_size_override("font_size", 18)
@@ -368,6 +373,7 @@ func _process(delta: float) -> void:
 		aim_result(selected_target, false)
 	update_target_status()
 	update_surface_overlay()
+	horizon_markers.update_view(camera, surface_frame, surface_mode and show_directions.button_pressed)
 	material.set_shader_parameter("observer_pc", observer)
 	material.set_shader_parameter("limiting_magnitude", limit)
 	hud.text = "星空探索\n%d 颗真实恒星 · HYG / J2000\n移动速度 %.2f pc/s · 视野 %.1f°" % [stars.size(), speed, camera.fov]
@@ -580,7 +586,7 @@ func update_solar_view() -> void:
 func build_surface_controls() -> void:
 	var panel := VBoxContainer.new()
 	panel.name = "月面地点"
-	panel.add_theme_constant_override("separation", 12)
+	panel.add_theme_constant_override("separation", 8)
 	tabs.add_child(panel)
 	var description := Label.new()
 	description.text = "月球球面观测 · IAU_MOON\n纬度北正南负，经度东正西负\n月面模式固定地点；右键环顾、滚轮缩放"
@@ -619,6 +625,10 @@ func build_surface_controls() -> void:
 	earth_button.pressed.connect(func(): search_target("地球"))
 	panel.add_child(earth_button)
 	surface_info = Label.new()
+	show_directions = CheckButton.new()
+	show_directions.text = "显示地平方向标记"
+	show_directions.button_pressed = true
+	panel.add_child(show_directions)
 	surface_info.text = "先选择地点，再点击进入\n采用平均球面，无山地与大气\n姿态与星历覆盖 2026-11 至 2027-01"
 	panel.add_child(surface_info)
 
