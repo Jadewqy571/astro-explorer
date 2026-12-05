@@ -370,6 +370,9 @@ func _process(delta: float) -> void:
 			local_offset = Solar.add(local_offset, [displacement.z, displacement.x, displacement.y])
 	tracking_applied = false
 	update_solar_view()
+	if surface_mode and surface_frame.is_empty():
+		observation_status.text = observation_status.text.replace("太阳系星历有效", "月球姿态无效：月面观测暂停")
+		observation_status.modulate = Color(1.0, 0.75, 0.4)
 	if not selected_target.is_empty():
 		aim_result(selected_target, false)
 	update_target_status()
@@ -391,6 +394,9 @@ func update_target_status() -> void:
 	target_status.tooltip_text = target_status.text
 
 func inspect_star() -> void:
+	if surface_mode and surface_frame.is_empty():
+		details.text = "月面数据无效，恒星查询暂停"
+		return
 	var horizon_up: Vector3 = surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.ZERO
 	var horizon_sine: float = surface_frame.horizon_sine if surface_mode and not surface_frame.is_empty() else -1.0
 	var result := StarObservation.pick(stars, observer, -camera.basis.z, limit, horizon_up, horizon_sine)
@@ -427,6 +433,9 @@ func search_target(query: String) -> void:
 		search_message.text = "找到多个结果，请从下拉框选择"
 
 func aim_result(result: Dictionary, initial: bool = true) -> void:
+	if surface_mode and surface_frame.is_empty():
+		details.text = "月面数据无效，目标对准暂停"
+		return
 	if not initial and not anchor.is_empty() and world_positions.is_empty():
 		details.text = "日期超出星历范围，目标资料暂停更新"
 		return
@@ -545,6 +554,12 @@ func update_solar_view() -> void:
 	var observer_km: Array = [float(observer.z)*Solar.PC_KM, float(observer.x)*Solar.PC_KM, float(observer.y)*Solar.PC_KM]
 	if surface_mode:
 		surface_frame = lunar_surface.frame(simulation_clock.unix_seconds, latitude, longitude, height_m)
+		if surface_frame.is_empty():
+			solar_renderer.update_view({}, [])
+			ground.hide()
+			surface_info.text = "月球姿态超出范围，月面观测暂停"
+			solar_status.text = "月面位置不可用，天体已隐藏"
+			return
 		local_offset = surface_frame.offset
 		camera.basis = local_surface_basis() * surface_rotation
 	if not anchor.is_empty():
@@ -634,6 +649,9 @@ func local_surface_basis() -> Basis:
 	return Basis(surface_frame.east, surface_frame.up, -surface_frame.north).orthonormalized()
 
 func enter_surface() -> void:
+	if Solar.positions(ephemeris, simulation_clock.unix_seconds).is_empty():
+		surface_info.text = "日期超出位置星历范围，请先修改观测时间"
+		return
 	var next_frame := lunar_surface.frame(simulation_clock.unix_seconds, latitude_input.value, longitude_input.value, height_input.value)
 	if next_frame.is_empty():
 		surface_info.text = "日期超出覆盖范围，请先修改观测时间"
@@ -830,6 +848,9 @@ func restore_selected_bookmark() -> void:
 func restore_bookmark(item: Dictionary) -> bool:
 	if not BookmarkStore.valid(item):
 		bookmark_message.text = "书签内容无效，当前观测保持原样"
+		return false
+	if item.surface and lunar_surface.frame(item.stamp, item.lat, item.lon, item.height).is_empty():
+		bookmark_message.text = "书签日期超出月球姿态范围，当前观测保持原样"
 		return false
 	if (item.surface or not item.anchor.is_empty() or item.target_kind == "body") and Solar.positions(ephemeris, item.stamp).is_empty():
 		bookmark_message.text = "书签日期超出当前星历覆盖范围"
