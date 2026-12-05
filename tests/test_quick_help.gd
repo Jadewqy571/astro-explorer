@@ -18,6 +18,8 @@ func run() -> void:
 	check(app.tabs.current_tab == app.help_tab.get_index(), "First launch shows help")
 	check(not FileAccess.file_exists(path), "Opening help does not write preferences")
 	var panel = app.help_tab.get_child(0)
+	check(Help.coverage_text(app.ephemeris.data.start_unix, app.ephemeris.data.end_unix) in panel.get_child(0).text, "Help displays loaded cache bounds")
+	check(Help.coverage_text(0, 86400) == "1970-01-01 00:00:00 至 1970-01-02 00:00:00 UTC", "Coverage formatting uses supplied timestamps, not hardcoded dates")
 	for index in range(3):
 		panel.get_child(index + 1).pressed.emit()
 		check(app.tabs.current_tab == index, "Help links open correct tab")

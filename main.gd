@@ -252,7 +252,7 @@ func _ready() -> void:
 	time_panel.add_child(solar_status)
 	build_surface_controls()
 	build_bookmark_controls()
-	help_tab = QuickHelp.build(tabs, onboarding_path)
+	help_tab = QuickHelp.build(tabs, onboarding_path, ephemeris.data.start_unix, ephemeris.data.end_unix)
 	if QuickHelp.should_open(onboarding_path):
 		tabs.current_tab = help_tab.get_index()
 	if "--solar-check" in OS.get_cmdline_user_args():
