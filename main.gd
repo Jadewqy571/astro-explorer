@@ -13,6 +13,7 @@ var time_label: Label
 var time_input: LineEdit
 var day_buttons: Array[Button] = []
 var time_message: Label
+var recover_date_button: Button
 var pause_button: CheckButton
 const Ephemeris = preload("res://astronomy/ephemeris.gd")
 var ephemeris = Ephemeris.new()
@@ -234,6 +235,11 @@ func _ready() -> void:
 		day_row.add_child(button)
 		day_buttons.append(button)
 	time_panel.add_child(day_row)
+	recover_date_button = Button.new()
+	recover_date_button.text = "回到可用观测日期并暂停"
+	recover_date_button.tooltip_text = "选择离当前时间最近的有效日期；月面使用星历与姿态的共同范围"
+	recover_date_button.pressed.connect(recover_observation_date)
+	time_panel.add_child(recover_date_button)
 	pause_button = CheckButton.new()
 	pause_button.text = "暂停时间"
 	pause_button.toggled.connect(func(value: bool): simulation_clock.paused = value)
@@ -291,6 +297,23 @@ func shift_observation_day(direction: int) -> void:
 	time_input.text = simulation_clock.utc_text()
 	time_input.release_focus()
 	time_message.text = "已从当前模拟时间移动一天"
+
+func recover_observation_date() -> void:
+	var start: float = ephemeris.data.start_unix
+	var end: float = ephemeris.data.end_unix
+	if surface_mode:
+		start = maxf(start, lunar_surface.data.start_unix)
+		end = minf(end, lunar_surface.data.end_unix)
+	if not is_finite(start) or not is_finite(end) or start > end:
+		time_message.text = "当前数据没有共同有效日期，观测保持原样"
+		return
+	simulation_clock.unix_seconds = clampf(simulation_clock.unix_seconds, start, end)
+	simulation_clock.paused = true
+	time_input.text = simulation_clock.utc_text()
+	time_input.release_focus()
+	release_mouse()
+	_process(0)
+	time_message.text = "已回到可用观测日期并暂停；时间倍率保持不变"
 
 func set_travel_speed(index: int) -> void:
 	local_speed = [10.0, 100.0, 1000.0][index]
