@@ -307,6 +307,11 @@ func recover_observation_date() -> void:
 	if not is_finite(start) or not is_finite(end) or start > end:
 		time_message.text = "当前数据没有共同有效日期，观测保持原样"
 		return
+	start = maxf(start, SimulationClock.MIN_UNIX_SECONDS)
+	end = minf(end, SimulationClock.MAX_UNIX_SECONDS)
+	if start > end:
+		time_message.text = "缓存日期超出程序支持的 1900–2100 年，观测保持原样"
+		return
 	simulation_clock.unix_seconds = clampf(simulation_clock.unix_seconds, start, end)
 	simulation_clock.paused = true
 	time_input.text = simulation_clock.utc_text()

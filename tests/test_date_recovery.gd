@@ -35,6 +35,22 @@ func run() -> void:
 	var stamp: float = app.simulation_clock.unix_seconds
 	app.recover_date_button.pressed.emit()
 	check(app.simulation_clock.unix_seconds == stamp, "Already valid date stays unchanged")
+	var original_start: float = app.ephemeris.data.start_unix
+	var original_end: float = app.ephemeris.data.end_unix
+	app.simulation_clock.paused = false
+	before = app.capture_bookmark("unchanged")
+	app.ephemeris.data.start_unix = 4133980800.0
+	app.ephemeris.data.end_unix = 4134067200.0
+	app.recover_date_button.pressed.emit()
+	check(app.capture_bookmark("unchanged") == before and "1900–2100" in app.time_message.text, "Future-only cache cannot escape clock bounds or change pause")
+	app.ephemeris.data.start_unix = -2209161600.0
+	app.ephemeris.data.end_unix = -2209075200.0
+	app.recover_date_button.pressed.emit()
+	check(app.capture_bookmark("unchanged") == before, "Past-only cache cannot escape clock bounds")
+	app.ephemeris.data.start_unix = original_start
+	app.ephemeris.data.end_unix = original_end
+	app.recover_date_button.pressed.emit()
+	check(app.simulation_clock.unix_seconds == stamp and app.simulation_clock.paused, "Valid cache recovery still works after rejection")
 	print("Date recovery failures: ", failures)
 	if "--capture-recovery" in OS.get_cmdline_user_args():
 		app.tabs.current_tab = 0
