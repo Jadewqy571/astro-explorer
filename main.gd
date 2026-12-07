@@ -1,4 +1,5 @@
 extends Node3D
+const CameraOrientation = preload("res://ui/camera_orientation.gd")
 const TargetStatus = preload("res://ui/target_status.gd")
 const HorizonMarkers = preload("res://ui/horizon_markers.gd")
 var horizon_markers: Control
@@ -516,7 +517,7 @@ func aim_result(result: Dictionary, initial: bool = true) -> void:
 		tracking_button.button_pressed = true
 	if tracking_button.button_pressed:
 		var up: Vector3 = surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.UP
-		camera.look_at(direction, Vector3.RIGHT if absf(direction.dot(up)) > 0.999 else up)
+		camera.look_at(direction, CameraOrientation.safe_up(direction, up))
 		tracking_applied = true
 		if surface_mode and not surface_frame.is_empty():
 			surface_rotation = local_surface_basis().inverse() * camera.basis
