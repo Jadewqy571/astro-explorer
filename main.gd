@@ -559,7 +559,7 @@ func visit(title: String) -> void:
 	var toward := Solar.scene(Solar.subtract(positions[other], positions[title])).normalized()
 	var offset: Vector3 = toward * (Solar.RADII[title] + 500.0)
 	local_offset = [float(offset.z), float(offset.x), float(offset.y)]
-	camera.look_at(toward, Vector3.UP)
+	camera.look_at(toward, CameraOrientation.safe_up(toward, Vector3.UP))
 	zoom_slider.value = 8 if title == "Moon" else 2
 	tracking_button.button_pressed = true
 	details.text = ""
@@ -607,7 +607,7 @@ func update_solar_view() -> void:
 	if not surface_mode and selected_target.is_empty() and not anchor.is_empty() and tracking_button.button_pressed:
 		var target := "Earth" if anchor == "Moon" else "Moon"
 		if geometry.has(target):
-			camera.look_at(geometry[target].direction, Vector3.UP)
+			camera.look_at(geometry[target].direction, CameraOrientation.safe_up(geometry[target].direction, Vector3.UP))
 			tracking_applied = true
 	solar_status.text = "天体视直径"
 	for title in ["Earth", "Moon", "Sun"]:
