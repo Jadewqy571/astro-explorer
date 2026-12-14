@@ -721,7 +721,7 @@ func update_surface_overlay() -> void:
 	var size := get_viewport().get_visible_rect().size
 	ground.material.set_shader_parameter("aspect", size.x / size.y)
 	var angles := LunarSurface.horizontal(-camera.basis.z, surface_frame)
-	surface_info.text = "月面 %.2f°N / %.2f°E · %.1f m\n朝向 %.1f°（北 0°，东 90°）\n仰角 %.1f° · 球面地平线 %.3f°\n平均球面，无山地；IAU_MOON 姿态" % [latitude, longitude, height_m, angles.y, angles.x, rad_to_deg(asin(surface_frame.horizon_sine))]
+	surface_info.text = "月面 %.2f°%s / %.2f°%s · %.1f m\n朝向 %.1f°（北 0°，东 90°）\n仰角 %.1f° · 球面地平线 %.3f°\n平均球面，无山地；IAU_MOON 姿态" % [absf(latitude), "S" if latitude < 0 else ("N" if latitude > 0 else ""), absf(longitude), "W" if longitude < 0 else ("E" if longitude > 0 else ""), height_m, angles.y, angles.x, rad_to_deg(asin(surface_frame.horizon_sine))]
 	for title in ["Earth", "Sun"]:
 		var relative := Solar.scene(Solar.subtract(Solar.subtract(world_positions[title], world_positions.Moon), local_offset))
 		var horizontal := LunarSurface.horizontal(relative, surface_frame)

@@ -63,6 +63,13 @@ func run() -> void:
 	app.simulation_clock.set_utc("2026-11-15T00:00:00Z")
 	app._process(0)
 	check(app.ground.visible, "Coverage recovery restores surface")
+	for sample in [[-12.5,-80,"12.50°S / 80.00°W"], [45,80,"45.00°N / 80.00°E"], [0,0,"0.00° / 0.00° ·"]]:
+		app.latitude_input.value = sample[0]
+		app.longitude_input.value = sample[1]
+		app.enter_surface()
+		app._process(0)
+		check(sample[2] in app.surface_info.text, "Surface panel displays correct hemisphere")
+		check(app.latitude == sample[0] and app.longitude == sample[1], "Signed coordinates preserved")
 	app.visit("Stars")
 	app._process(0)
 	check(not app.surface_mode and not app.ground.visible, "Leaving surface removes horizon")
