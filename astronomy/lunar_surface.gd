@@ -32,3 +32,13 @@ static func horizontal(direction: Vector3, local_frame: Dictionary) -> Vector2:
 	var ray := direction.normalized()
 	return Vector2(rad_to_deg(asin(clampf(ray.dot(local_frame.up), -1, 1))),
 		fposmod(rad_to_deg(atan2(ray.dot(local_frame.east), ray.dot(local_frame.north))), 360))
+
+static func disk_status(clearance_deg: float, radius_deg: float) -> String:
+	if clearance_deg <= -radius_deg:
+		return "全部遮挡"
+	if clearance_deg < radius_deg:
+		return "部分遮挡"
+	return "地平线上方"
+
+static func lit_fraction(to_sun: Vector3, to_observer: Vector3) -> float:
+	return (1.0 + clampf(to_sun.normalized().dot(to_observer.normalized()), -1, 1)) * 0.5

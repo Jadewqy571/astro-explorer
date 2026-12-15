@@ -12,6 +12,8 @@ const SimulationClock = preload("res://astronomy/simulation_clock.gd")
 var simulation_clock = SimulationClock.new()
 var time_label: Label
 var time_input: LineEdit
+var hour_buttons: Array[Button] = []
+var lunar_demo: Button
 var day_buttons: Array[Button] = []
 var time_message: Label
 var recover_date_button: Button
@@ -235,6 +237,13 @@ func _ready() -> void:
 		button.pressed.connect(shift_observation_day.bind(direction))
 		day_row.add_child(button)
 		day_buttons.append(button)
+	for direction in [-1, 1]:
+		var hour := Button.new()
+		hour.text = "前一小时" if direction < 0 else "后一小时"
+		hour.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hour.pressed.connect(shift_hour.bind(direction))
+		day_row.add_child(hour)
+		hour_buttons.append(hour)
 	time_panel.add_child(day_row)
 	recover_date_button = Button.new()
 	recover_date_button.text = "回到可用观测日期并暂停"
@@ -298,6 +307,17 @@ func shift_observation_day(direction: int) -> void:
 	time_input.text = simulation_clock.utc_text()
 	time_input.release_focus()
 	time_message.text = "已从当前模拟时间移动一天"
+
+func shift_hour(direction: int) -> void:
+	var stamp: float = simulation_clock.unix_seconds + direction * 3600.0
+	if direction not in [-1, 1] or stamp < SimulationClock.MIN_UNIX_SECONDS or stamp > SimulationClock.MAX_UNIX_SECONDS:
+		time_message.text = "超出时钟范围，时间未改变"
+		return
+	simulation_clock.unix_seconds = stamp
+	time_input.text = simulation_clock.utc_text()
+	time_input.release_focus()
+	time_message.text = "已移动一小时"
+	_process(0)
 
 func recover_observation_date() -> void:
 	var start: float = ephemeris.data.start_unix
@@ -616,11 +636,15 @@ func update_solar_view() -> void:
 func build_surface_controls() -> void:
 	var panel := VBoxContainer.new()
 	panel.name = "月面地点"
-	panel.add_theme_constant_override("separation", 8)
+	panel.add_theme_constant_override("separation", 5)
 	tabs.add_child(panel)
 	var description := Label.new()
 	description.text = "月球球面观测 · IAU_MOON\n纬度北正南负，经度东正西负\n月面模式固定地点；右键环顾、滚轮缩放"
 	panel.add_child(description)
+	lunar_demo = Button.new()
+	lunar_demo.text = "月面看地球 · 2026-11-15 UTC（暂停）"
+	lunar_demo.pressed.connect(start_lunar_demo)
+	panel.add_child(lunar_demo)
 	var presets := OptionButton.new()
 	surface_presets = presets
 	presets.add_item("选择预设地点，或输入自定义坐标")
@@ -677,6 +701,24 @@ func surface_number(panel: Control, title: String, minimum: float, maximum: floa
 func local_surface_basis() -> Basis:
 	return Basis(surface_frame.east, surface_frame.up, -surface_frame.north).orthonormalized()
 
+func start_lunar_demo() -> void:
+	var stamp := Time.get_unix_time_from_datetime_string("2026-11-15T00:00:00")
+	if Solar.positions(ephemeris, stamp).is_empty() or lunar_surface.frame(stamp, 0, 80).is_empty():
+		time_message.text = "示例日期缺少星历或姿态数据"
+		surface_info.text = time_message.text
+		return
+	simulation_clock.unix_seconds = stamp
+	simulation_clock.paused = true
+	time_input.text = simulation_clock.utc_text()
+	latitude_input.value = 0
+	longitude_input.value = 80
+	height_input.value = 2
+	surface_presets.select(2)
+	enter_surface()
+	search_target("地球")
+	zoom_slider.value = 25
+	_process(0)
+
 func enter_surface() -> void:
 	if Solar.positions(ephemeris, simulation_clock.unix_seconds).is_empty():
 		surface_info.text = "日期超出位置星历范围，请先修改观测时间"
@@ -713,6 +755,8 @@ func look_surface(bearing: String) -> void:
 func update_surface_overlay() -> void:
 	ground.visible = surface_mode and not surface_frame.is_empty() and not world_positions.is_empty()
 	if not ground.visible:
+		if surface_mode and world_positions.is_empty():
+			surface_info.text = "星历超出范围，请在观测控制页恢复日期"
 		return
 	ground.material.set_shader_parameter("camera_basis", camera.basis)
 	ground.material.set_shader_parameter("up_direction", surface_frame.up)
@@ -725,7 +769,14 @@ func update_surface_overlay() -> void:
 	for title in ["Earth", "Sun"]:
 		var relative := Solar.scene(Solar.subtract(Solar.subtract(world_positions[title], world_positions.Moon), local_offset))
 		var horizontal := LunarSurface.horizontal(relative, surface_frame)
-		surface_info.text += "\n%s中心：高度 %.2f° / 方位 %.2f°" % [BODY_NAMES[title], horizontal.x, horizontal.y]
+		var radius := rad_to_deg(asin(float(Solar.RADII[title]) / relative.length()))
+		var clearance := horizontal.x - rad_to_deg(asin(surface_frame.horizon_sine))
+		var visibility := LunarSurface.disk_status(clearance, radius)
+		surface_info.text += "\n%s 高度 %.2f° / 方位 %.2f° · %s" % [BODY_NAMES[title], horizontal.x, horizontal.y, visibility]
+		if title == "Earth":
+			var sunlight := Solar.scene(Solar.subtract(world_positions.Sun, world_positions.Earth))
+			var fraction := LunarSurface.lit_fraction(sunlight, -relative)
+			surface_info.text += "\n地球亮面占比约 %.1f%%（未计食）" % (100 * fraction)
 
 func build_bookmark_controls() -> void:
 	var panel := VBoxContainer.new()
