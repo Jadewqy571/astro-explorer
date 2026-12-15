@@ -11,6 +11,19 @@ const titles = ['地球　Earth','月球　Moon']
 export async function create(stars) {
   const data = await (await fetch('/snapshot.json')).json()
   const centers = [V(), V(...data.moon_earth)]
+  // The scene stays at one instant regardless of the displayed time zone.
+  const clock = $('snapshotTime')
+  let beijing = false
+  function displayTime() {
+    const date = new Date((data.unix + (beijing ? 8*3600 : 0))*1000)
+    clock.textContent = date.toISOString().slice(0,16).replace('T',' ') + (beijing ? ' 北京时间' : ' UTC')
+  }
+  clock.onclick = () => {
+    beijing = !beijing
+    displayTime()
+  }
+  displayTime()
+  $('separation').textContent = '地月 '+Math.round(centers[1].length()).toLocaleString()+' km'
   const sunlight = V(...data.earth_sun).normalize().negate()
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(50,1,10,3000000)
@@ -105,7 +118,6 @@ export async function create(stars) {
     $('orbitInfo').querySelector('strong').textContent=animation?'飞往'+names[target]:titles[target]
     $('orbitInfo').querySelector('span').textContent=animation?'航行中…':
       '距表面 '+Math.round(distance-radii[target]).toLocaleString()+' km'+(maps[target]?'':' · 纯色示意')
-    $('stats').textContent='2026-11-18 12:00 UTC　·　地月 '+Math.round(centers[1].length()).toLocaleString()+' km'
     $('earth').classList.toggle('active',target===0)
     $('moon').classList.toggle('active',target===1)
   }
