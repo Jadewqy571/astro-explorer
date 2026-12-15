@@ -35,7 +35,7 @@ func run() -> void:
 	app._process(0)
 	check(app.time_input.text == "2026-12-01T12:34:56Z", "Button crosses month and updates input")
 	check(app.selected_target.name == "Sun" and app.solar_renderer.bodies.Sun.position.normalized().dot(-app.camera.basis.z) > 0.99999, "Day button retains target tracking")
-	app.simulation_clock.set_utc("2027-01-01T12:00:00Z")
+	app.simulation_clock.set_utc("2028-01-01T12:00:00Z")
 	app._process(0)
 	check(not app.solar_renderer.bodies.Sun.visible, "Outside cache hides bodies")
 	app.day_buttons[0].pressed.emit()

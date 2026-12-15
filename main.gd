@@ -3,6 +3,7 @@ const CameraOrientation = preload("res://ui/camera_orientation.gd")
 const TargetStatus = preload("res://ui/target_status.gd")
 const HorizonMarkers = preload("res://ui/horizon_markers.gd")
 var horizon_markers: Control
+var grid_toggle: CheckButton
 var show_directions: CheckButton
 const QuickHelp = preload("res://ui/quick_help.gd")
 var onboarding_path := "user://onboarding.cfg"
@@ -260,7 +261,7 @@ func _ready() -> void:
 	rates.item_selected.connect(func(index: int): simulation_clock.rate = rates.get_item_id(index))
 	time_panel.add_child(rates)
 	time_message = Label.new()
-	time_message.text = "星历范围 2026-11-01 至 2027-01-01 UTC"
+	time_message.text = "星历范围 2026-01-01 至 2028-01-01 UTC"
 	time_panel.add_child(time_message)
 	ephemeris_label = Label.new()
 	time_panel.add_child(ephemeris_label)
@@ -682,8 +683,13 @@ func build_surface_controls() -> void:
 	show_directions = CheckButton.new()
 	show_directions.text = "显示地平方向标记"
 	show_directions.button_pressed = true
-	panel.add_child(show_directions)
-	surface_info.text = "先选择地点，再点击进入\n采用平均球面，无山地与大气\n姿态与星历覆盖 2026-11 至 2027-01"
+	var switches := HBoxContainer.new()
+	panel.add_child(switches)
+	switches.add_child(show_directions)
+	grid_toggle = CheckButton.new()
+	grid_toggle.text = "15° 地平网格"
+	switches.add_child(grid_toggle)
+	surface_info.text = "先选择地点，再点击进入\n采用平均球面，无山地与大气\n姿态与星历覆盖 2026-01 至 2028-01"
 	panel.add_child(surface_info)
 
 func surface_number(panel: Control, title: String, minimum: float, maximum: float, value: float, step: float) -> SpinBox:
@@ -758,6 +764,9 @@ func update_surface_overlay() -> void:
 		if surface_mode and world_positions.is_empty():
 			surface_info.text = "星历超出范围，请在观测控制页恢复日期"
 		return
+	ground.material.set_shader_parameter("grid_enabled", grid_toggle.button_pressed)
+	ground.material.set_shader_parameter("east_direction", surface_frame.east)
+	ground.material.set_shader_parameter("north_direction", surface_frame.north)
 	ground.material.set_shader_parameter("camera_basis", camera.basis)
 	ground.material.set_shader_parameter("up_direction", surface_frame.up)
 	ground.material.set_shader_parameter("horizon_sine", surface_frame.horizon_sine)

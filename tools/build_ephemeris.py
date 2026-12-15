@@ -20,8 +20,8 @@ def main():
     files = [args.kernels / name for name in ['naif0012.tls', 'de440s.bsp']]
     for file in files:
         spice.furnsh(str(file))
-    start = datetime(2026, 11, 1, tzinfo=timezone.utc).timestamp()
-    end = datetime(2027, 1, 1, tzinfo=timezone.utc).timestamp()
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+    end = datetime(2028, 1, 1, tzinfo=timezone.utc).timestamp()
     step = 3600
     def state(target, observer, stamp):
         utc = datetime.fromtimestamp(stamp, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')

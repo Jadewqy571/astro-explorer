@@ -11,7 +11,7 @@ func run() -> void:
 	var app = load("res://main.tscn").instantiate()
 	root.add_child(app)
 	app.tabs.current_tab = 1
-	app.simulation_clock.set_utc("2028-01-01T00:00:00Z")
+	app.simulation_clock.set_utc("2028-01-02T00:00:00Z")
 	app.lunar_demo.pressed.emit()
 	check(app.ground.visible and app.tracking_applied and app.selected_target.get("name") == "Earth", "Demo restores a valid tracked Earth")
 	check(app.longitude == 80 and app.simulation_clock.paused and "亮面占比" in app.surface_info.text, "Demo site and phase")
@@ -22,6 +22,11 @@ func run() -> void:
 	check(app.time_input.text == "2026-11-14T23:00:00Z" and app.tracking_applied, "Previous hour crosses midnight")
 	app.hour_buttons[1].pressed.emit()
 	check(app.time_input.text == "2026-11-15T00:00:00Z" and app.simulation_clock.paused, "Round trip remains paused")
+	check(not app.grid_toggle.button_pressed, "Grid starts disabled")
+	app.grid_toggle.button_pressed = true
+	app.zoom_slider.value = 70
+	app._process(0)
+	check(app.ground.material.get_shader_parameter("grid_enabled") and app.tracking_applied, "Grid preserves tracking")
 	if "--preview" in OS.get_cmdline_user_args():
 		await process_frame
 		await RenderingServer.frame_post_draw

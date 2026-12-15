@@ -25,7 +25,7 @@ func run() -> void:
 	for label in app.horizon_markers.labels:
 		check(not label.visible, "Toggle hides all markers")
 	app.show_directions.button_pressed = true
-	app.simulation_clock.set_utc("2028-01-01T00:00:00Z")
+	app.simulation_clock.set_utc("2028-01-02T00:00:00Z")
 	app._process(0)
 	for label in app.horizon_markers.labels:
 		check(not label.visible, "Invalid date hides markers")

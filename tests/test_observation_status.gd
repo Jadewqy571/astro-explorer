@@ -48,7 +48,7 @@ func run() -> void:
 		app.tabs.current_tab = index
 		app._process(0)
 		check(app.observation_status.is_visible_in_tree(), "Status remains visible across tabs")
-	app.simulation_clock.set_utc("2028-01-01T00:00:00Z")
+	app.simulation_clock.set_utc("2028-01-02T00:00:00Z")
 	app._process(0)
 	check("超出星历范围" in app.observation_status.text and "恒星固定 J2000" in app.observation_status.text, "Invalid coverage does not claim stellar evolution")
 	check(app.observation_status.modulate != Color.WHITE, "Invalid coverage highlighted")
@@ -65,7 +65,7 @@ func run() -> void:
 	app.search_target("Sirius")
 	app._process(0)
 	check("Sirius" in app.target_status.text and "持续对准" in app.target_status.text, "Stellar target tracked")
-	app.simulation_clock.set_utc("2028-01-01T00:00:00Z")
+	app.simulation_clock.set_utc("2028-01-02T00:00:00Z")
 	app._process(0)
 	check("持续对准" in app.target_status.text, "Free stellar tracking does not require solar ephemeris")
 	await process_frame

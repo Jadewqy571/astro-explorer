@@ -13,7 +13,7 @@ func run() -> void:
 	app.enter_surface()
 	app.search_target("地球")
 	app.simulation_clock.rate = 3600
-	app.simulation_clock.set_utc("2028-01-01T00:00:00Z")
+	app.simulation_clock.set_utc("2028-01-02T00:00:00Z")
 	app.lunar_surface.data.end_unix -= 86400
 	app.recover_date_button.pressed.emit()
 	check(app.simulation_clock.unix_seconds == app.lunar_surface.data.end_unix, "Recovery respects tighter attitude end")
@@ -28,7 +28,7 @@ func run() -> void:
 	app.recover_date_button.pressed.emit()
 	check(app.capture_bookmark("unchanged") == before and "没有共同" in app.time_message.text, "Disjoint ranges leave state unchanged")
 	app.visit("Stars")
-	app.simulation_clock.set_utc("2028-01-01T00:00:00Z")
+	app.simulation_clock.set_utc("2028-01-02T00:00:00Z")
 	app.recover_date_button.pressed.emit()
 	check(app.simulation_clock.unix_seconds == app.ephemeris.data.end_unix, "Non-surface mode uses position range only")
 	app.simulation_clock.set_utc("2026-11-15T12:34:56Z")
