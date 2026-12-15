@@ -700,6 +700,12 @@ func update_solar_view() -> void:
 				observer_km = Solar.add(world_positions[title], [float(corrected.z), float(corrected.x), float(corrected.y)])
 		local_offset = Solar.subtract(observer_km, world_positions[anchor])
 		observer = Solar.scene([observer_km[0]/Solar.PC_KM, observer_km[1]/Solar.PC_KM, observer_km[2]/Solar.PC_KM])
+	var spin := TAU * fposmod(0.779057273264 + 1.0027378119113545 * ((simulation_clock.unix_seconds - 946728000.0) / 86400.0), 1.0)
+	solar_renderer.bodies.Earth.material_override.set_shader_parameter("meridian", float(spin))
+	var frame := lunar_surface.frame(simulation_clock.unix_seconds, 0, 0)
+	solar_renderer.bodies.Moon.material_override.set_shader_parameter("oriented", not frame.is_empty())
+	if not frame.is_empty():
+		solar_renderer.bodies.Moon.material_override.set_shader_parameter("axes", Basis(frame.up, frame.east, frame.north))
 	var geometry: Dictionary = solar_renderer.update_view(world_positions, observer_km, "Moon" if surface_mode else "")
 	if not surface_mode and selected_target.is_empty() and not anchor.is_empty() and tracking_button.button_pressed:
 		var target := "Earth" if anchor == "Moon" else "Moon"

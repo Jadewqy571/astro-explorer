@@ -16,6 +16,15 @@ func _ready() -> void:
 		material.shader = load("res://solar_body.gdshader")
 		material.set_shader_parameter("body_color", colors[title])
 		material.set_shader_parameter("luminous", title == "Sun")
+		if title != "Sun":
+			material.set_shader_parameter("earth", title == "Earth")
+			var path := "res://data/" + str(title).to_lower() + ".jpg"
+			if FileAccess.file_exists(path):
+				var image := Image.load_from_file(path)
+				if image != null:
+					image.generate_mipmaps()
+					material.set_shader_parameter("atlas", ImageTexture.create_from_image(image))
+					material.set_shader_parameter("mapped", true)
 		body.material_override = material
 		add_child(body)
 		bodies[title] = body

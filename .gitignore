@@ -2,3 +2,7 @@
 runtime/
 __pycache__/
 *.tmp
+
+/data/earth.jpg
+/data/earth.jpg.import
+/data/moon.jpg.import
