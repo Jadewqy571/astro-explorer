@@ -5,6 +5,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FILES = {
+    "/orbit.js": (HERE / "orbit.js", "text/javascript"),
+    "/three.module.min.js": (HERE / "three.module.min.js", "text/javascript"),
+    "/snapshot.json": (HERE / "snapshot.json", "application/json"),
+    "/earth.jpg": (HERE.parent / "data/earth.jpg", "image/jpeg"),
+    "/moon.jpg": (HERE.parent / "data/moon.jpg", "image/jpeg"),
     "/": (HERE / "index.html", "text/html; charset=utf-8"),
     "/sky.js": (HERE / "sky.js", "text/javascript; charset=utf-8"),
     "/stars.json": (HERE.parent / "data/stars.json", "application/json"),

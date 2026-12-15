@@ -1,0 +1,213 @@
+import * as T from './three.module.min.js'
+
+const $ = id => document.getElementById(id)
+const V = (...xyz) => new T.Vector3(...xyz)
+const north = V(0,0,1)
+const canvas = $('space')
+const radii = [6371,1737.4]
+const names = ['地球','月球']
+const titles = ['地球　Earth','月球　Moon']
+
+export async function create(stars) {
+  const data = await (await fetch('/snapshot.json')).json()
+  const centers = [V(), V(...data.moon_earth)]
+  const sunlight = V(...data.earth_sun).normalize().negate()
+  const scene = new T.Scene()
+  const camera = new T.PerspectiveCamera(50,1,10,3000000)
+  camera.up.copy(north)
+  const renderer = new T.WebGLRenderer({canvas,alpha:true,antialias:true})
+  renderer.setPixelRatio(Math.min(1.5,devicePixelRatio))
+  const loader = new T.TextureLoader()
+  const maps = await Promise.all(['earth','moon'].map(key=>
+    loader.loadAsync('/'+key+'.jpg').catch(()=>null)))
+  const bodies = radii.map((radius,i)=>{
+    const map = maps[i]
+    const shader = new T.ShaderMaterial({
+      uniforms:{surface:{value:map},sun:{value:sunlight}},
+      vertexShader:`
+        varying vec2 st;
+        varying vec3 n,p;
+        void main(){
+          st=uv;
+          n=mat3(modelMatrix)*normal;
+          vec4 pos=modelMatrix*vec4(position,1.);
+          p=pos.xyz;
+          gl_Position=projectionMatrix*viewMatrix*pos;
+        }`,
+      fragmentShader:`
+        uniform sampler2D surface;
+        uniform vec3 sun;
+        varying vec2 st;
+        varying vec3 n,p;
+        void main(){
+          vec3 N=normalize(n);
+          float day=max(0.,dot(N,sun));
+          vec3 albedo=${map?'texture2D(surface,st).rgb':i?'vec3(.56)':'vec3(.08,.35,.72)'};
+          vec3 rgb=albedo*(.115+1.12*sqrt(day));
+          float edge=1.-clamp(dot(N,normalize(cameraPosition-p)),0.,1.);
+          ${i?'':'rgb+=vec3(.22,.59,.99)*pow(edge,3.)*(.36+day);'}
+          gl_FragColor=vec4(rgb,1.);
+        }`
+    })
+    const body = new T.Mesh(new T.SphereGeometry(radius,128,80),shader)
+    body.position.copy(centers[i])
+    // SphereGeometry: equator at u=.5 faces +X, east is -Z.
+    const days = data.unix/86400-10957.5
+    if(i) body.quaternion.fromArray(data.moon)
+    else body.rotateZ(2*Math.PI*(.779057273264+1.0027378119113546*days))
+    body.rotateX(Math.PI/2)
+    scene.add(body)
+    return body
+  })
+
+  const geometry = new T.BufferGeometry()
+  const xyz=[], brightness=[]
+  for(const star of stars) {
+    if(star.mag>7) continue
+    xyz.push(...star.vec.map(x=>x*1800000))
+    brightness.push(Math.max(.13,Math.min(1,(7.5-star.mag)/6)))
+  }
+  geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3))
+  geometry.setAttribute('light',new T.Float32BufferAttribute(brightness,1))
+  const sky = new T.Points(geometry,new T.ShaderMaterial({
+    vertexShader:`attribute float light; varying float intensity;
+      void main(){
+        intensity=light;
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        gl_PointSize=1.+light*light*3.;
+      }`,
+    fragmentShader:`varying float intensity;
+      void main(){
+        float r=length(gl_PointCoord-.5);
+        gl_FragColor=vec4(.84,.91,1.,intensity*(1.-smoothstep(.18,.5,r)));
+      }`,transparent:true,depthWrite:false
+  }))
+  scene.add(sky)
+
+  let target=0, distance, lon, lat, drag, animation, active=false
+  const focus=V()
+  const marker=$('marker')
+  const direction=()=>V(Math.cos(lat)*Math.cos(lon),Math.cos(lat)*Math.sin(lon),Math.sin(lat))
+  function draw() {
+    if(!active) return
+    camera.position.copy(focus).addScaledVector(direction(),distance)
+    camera.lookAt(focus)
+    sky.position.copy(camera.position)
+    renderer.render(scene,camera)
+    const other=1-target
+    const pos=centers[other].clone().project(camera)
+    const ray=centers[other].clone().sub(camera.position).normalize()
+    const blocked=ray.dot(direction()) < -Math.sqrt(1-(radii[target]/distance)**2)
+    marker.hidden=!!animation || blocked || pos.z>1 || Math.abs(pos.x)>.91 || Math.abs(pos.y)>.74
+    marker.style.left=(pos.x+1)*50+'%'
+    marker.style.top=(1-pos.y)*50+'%'
+    marker.textContent=names[other]+' ↗'
+    $('orbitInfo').querySelector('strong').textContent=animation?'飞往'+names[target]:titles[target]
+    $('orbitInfo').querySelector('span').textContent=animation?'航行中…':
+      '距表面 '+Math.round(distance-radii[target]).toLocaleString()+' km'+(maps[target]?'':' · 纯色示意')
+    $('stats').textContent='2026-11-18 12:00 UTC　·　地月 '+Math.round(centers[1].length()).toLocaleString()+' km'
+    $('earth').classList.toggle('active',target===0)
+    $('moon').classList.toggle('active',target===1)
+  }
+  function preset(i) {
+    const back=centers[1].clone().normalize().multiplyScalar(i?1:-1)
+    const side=V().crossVectors(north,back).normalize()
+    const angle=Math.min(.49,camera.aspect*.34)
+    back.addScaledVector(side,Math.sign(side.dot(sunlight))*Math.tan(angle)).normalize()
+    return [Math.atan2(back.y,back.x),Math.asin(back.z),radii[i]*Math.max(3.6,3.4/camera.aspect)]
+  }
+  function reset() {
+    cancelAnimationFrame(animation)
+    animation=null
+    focus.copy(centers[target])
+    ;[lon,lat,distance]=preset(target)
+    draw()
+  }
+  function fly(i) {
+    if(animation) return
+    if(i===target) return reset()
+    const from=target
+    target=i
+    const [a,b,d]=preset(i)
+    // Orbit onto the departure side before translating the focus between bodies.
+    const [exitLon,exitLat]=preset(from)
+    const start=performance.now(), initial=[lon,lat,distance]
+    const angle=x=>Math.atan2(Math.sin(x),Math.cos(x))
+    function tick(now) {
+      const t=T.MathUtils.clamp((now-start)/2000,0,1)
+      if(t===1) return reset()
+      const turn=T.MathUtils.smoothstep(t,0,.24)
+      const u=T.MathUtils.smoothstep(t,.24,1)
+      lon=initial[0]+angle(exitLon-initial[0])*turn+angle(a-exitLon)*u
+      lat=T.MathUtils.lerp(T.MathUtils.lerp(initial[1],exitLat,turn),b,u)
+      distance=T.MathUtils.lerp(initial[2],d,u)+Math.sin(Math.PI*u)*130000
+      focus.lerpVectors(centers[from],centers[i],u)
+      animation=requestAnimationFrame(tick)
+      draw()
+    }
+    tick(start)
+  }
+  function zoom(factor) {
+    if(animation) return
+    distance=T.MathUtils.clamp(distance*factor,radii[target]*1.08,150000)
+    draw()
+  }
+  canvas.onwheel=e=>zoom(Math.exp(T.MathUtils.clamp(e.deltaY,-180,180)*.0015))
+  canvas.onpointerdown=e=>{
+    if(animation || e.button || drag) return
+    canvas.setPointerCapture(e.pointerId)
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,lon,lat}
+  }
+  canvas.onlostpointercapture=()=>drag=null
+  canvas.onpointermove=e=>{
+    if(drag?.id!==e.pointerId || animation) return
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+    if(!drag.moved && Math.hypot(dx,dy)<4) return
+    drag.moved=true
+    lon=drag.lon-dx*.005
+    lat=T.MathUtils.clamp(drag.lat+dy*.005,-1.55,1.55)
+    draw()
+  }
+  canvas.onpointerup=e=>{
+    if(drag?.id!==e.pointerId || drag.moved) return
+    const ray=new T.Raycaster()
+    ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},camera)
+    const hit=ray.intersectObjects(bodies)[0]
+    if(hit && hit.object!==bodies[target]) fly(1-target)
+  }
+  $('near').onclick=()=>zoom(.8)
+  $('far').onclick=()=>zoom(1.25)
+  $('home').onclick=reset
+  $('earth').onclick=()=>fly(0)
+  $('moon').onclick=()=>fly(1)
+  marker.onclick=()=>fly(1-target)
+  function resize() {
+    if(!active) return
+    renderer.setSize(innerWidth,innerHeight)
+    camera.aspect=innerWidth/innerHeight
+    camera.updateProjectionMatrix()
+    if(distance) draw()
+  }
+  window.addEventListener('resize',resize)
+  return enabled=>{
+    active=enabled
+    if(!enabled) {
+      drag=null
+      if(animation) reset()
+      return
+    }
+    resize()
+    if(!distance) {
+      reset()
+      const end=distance, start=performance.now()
+      function approach(now) {
+        const t=T.MathUtils.smoothstep(now-start,0,950)
+        if(t===1) return reset()
+        distance=T.MathUtils.lerp(95000,end,t)
+        animation=requestAnimationFrame(approach)
+        draw()
+      }
+      if(!matchMedia('(prefers-reduced-motion: reduce)').matches) approach(start)
+    }
+  }
+}

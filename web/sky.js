@@ -207,6 +207,33 @@ async function init() {
     $('nav').append(button)
   })
   tour(0)
+  $("#mode").disabled=false
   $('#notice').hidden=true
 }
 init().catch(e=>{$('#notice').textContent='星表加载失败，请通过 Web.cmd 启动';console.error(e)})
+
+let orbit
+$('#mode').onclick=async function(){
+  const enabled=!document.body.classList.contains('space')
+  this.disabled=true
+  try {
+    if(!orbit) {
+      this.textContent='载入中…'
+      orbit=await (await import('/orbit.js')).create(stars)
+    }
+    document.body.classList.toggle('space',enabled)
+    results.hidden=true
+    $("#notice").hidden=true
+    orbit(enabled)
+    this.textContent=enabled?'← 星空地图':'宇宙探索 ↗'
+    if(!enabled) refresh()
+  } catch(error) {
+    console.error(error)
+    document.body.classList.remove('space')
+    this.textContent='重试探索'
+    $('#notice').hidden=false
+    $('#notice').textContent='无法加载三维视图，请检查 WebGL 2 和本地服务'
+  } finally {
+    this.disabled=false
+  }
+}
