@@ -1,9 +1,9 @@
 extends Control
 const Obs = preload("res://astronomy/star_observation.gd")
 const Search = preload("res://astronomy/catalog_search.gd")
-const GROUPS = ["猎户座 · 主星", "大熊座 · 北斗七星", "夏季大三角 · 跨星座"]
-const PATHS = [[[27919,25273,25865,24378,27298,26662,27919],[25865,26246,26662]],[[53905,53754,57828,59592,53905],[59592,62757,65173,67088]],[[90979,97338,101767,90979]]]
-const CENTERS = [26246,59592,90979]
+const GROUPS = ["猎户座 · 主星", "大熊座 · 北斗七星", "夏季大三角 · 跨星座", "冬季大三角", "冬季六边形", "仙后座 · W 形"]
+const PATHS = [[[27919,25273,25865,24378,27298,26662,27919],[25865,26246,26662]],[[53905,53754,57828,59592,53905],[59592,62757,65173,67088]],[[90979,97338,101767,90979]],[[32263,37173,27919,32263]],[[32263,37173,37718,24549,21368,24378,32263]],[[744,3172,4417,6672,8867]]]
+const CENTERS = [26246,59592,90979,27919,27919,4417]
 var app
 var catalog := {}
 var names := CheckButton.new()
@@ -46,7 +46,7 @@ func add_action(panel: Control, title: String, action: Callable) -> void:
 
 func focus_group() -> void:
 	app.search_target("HYG %d" % CENTERS[group.selected])
-	app.zoom_slider.value = 85 if group.selected == 2 else 55
+	app.zoom_slider.value = 85 if group.selected >= 2 else 55
 	names.button_pressed = true
 	lines.button_pressed = true
 

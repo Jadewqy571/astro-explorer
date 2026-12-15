@@ -1,4 +1,10 @@
 extends Node3D
+var interface_layer: CanvasLayer
+var immersive := false
+var photo_requested := false
+var photographing := false
+var photo_dir := "user://photos"
+var photo_result := ""
 var guide = preload("res://ui/star_guide.gd").new()
 const CameraOrientation = preload("res://ui/camera_orientation.gd")
 const TargetStatus = preload("res://ui/target_status.gd")
@@ -108,6 +114,7 @@ func _ready() -> void:
 	instance.material_override = material
 	add_child(instance)
 	var layer := CanvasLayer.new()
+	interface_layer = layer
 	add_child(layer)
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"])
@@ -247,6 +254,16 @@ func _ready() -> void:
 		day_row.add_child(hour)
 		hour_buttons.append(hour)
 	time_panel.add_child(day_row)
+	var photo := Button.new()
+	photo.text = "无界面拍照 F12 · 沉浸模式 F10"
+	photo.pressed.connect(func(): photo_requested = true)
+	time_panel.add_child(photo)
+	var folder := Button.new()
+	folder.text = "打开照片文件夹"
+	folder.pressed.connect(func():
+		DirAccess.make_dir_recursive_absolute(photo_dir)
+		OS.shell_open(ProjectSettings.globalize_path(photo_dir)))
+	time_panel.add_child(folder)
 	recover_date_button = Button.new()
 	recover_date_button.text = "回到可用观测日期并暂停"
 	recover_date_button.tooltip_text = "选择离当前时间最近的有效日期；月面使用星历与姿态的共同范围"
@@ -353,9 +370,58 @@ func release_mouse() -> void:
 	captured = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+func set_immersive(enabled: bool) -> void:
+	immersive = enabled
+	release_mouse()
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused != null:
+		focused.release_focus()
+	interface_layer.visible = not immersive and not photographing
+
+func capture_photo() -> void:
+	photo_requested = false
+	photographing = true
+	interface_layer.hide()
+	ground.material.set_shader_parameter("grid_enabled", false)
+	var metadata := capture_bookmark("photo")
+	metadata["utc"] = simulation_clock.utc_text()
+	metadata["frame"] = "J2000 / local surface rotation when surface=true"
+	await RenderingServer.frame_post_draw
+	var pixels := get_viewport().get_texture().get_image()
+	photographing = false
+	interface_layer.visible = not immersive
+	ground.material.set_shader_parameter("grid_enabled", grid_toggle.button_pressed and not immersive and not photographing)
+	var base := photo_dir + "/" + str(int(Time.get_unix_time_from_system())) + "_" + str(Time.get_ticks_usec())
+	var error := DirAccess.make_dir_recursive_absolute(photo_dir)
+	if error == OK:
+		error = pixels.save_png(base + ".png")
+	if error == OK:
+		var file := FileAccess.open(base + ".json", FileAccess.WRITE)
+		if file != null:
+			file.store_string(JSON.stringify(metadata, "  "))
+			file.flush()
+			error = file.get_error()
+			file.close()
+		else:
+			error = FileAccess.get_open_error()
+	photo_result = base if error == OK else ""
+	time_message.text = "已保存照片和观测数据" if error == OK else "照片或观测数据保存失败 " + error_string(error)
+	DisplayServer.window_set_title("Astro Explorer · " + time_message.text)
+
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F10 or (immersive and event.keycode == KEY_ESCAPE):
+			set_immersive(not immersive)
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_F12:
+			if not photographing:
+				photo_requested = true
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F1:
 		release_mouse()
+		set_immersive(false)
 		tabs.current_tab = help_tab.get_index()
 		get_viewport().set_input_as_handled()
 	# Release even if the pointer is over a UI control.
@@ -441,6 +507,9 @@ func _process(delta: float) -> void:
 		help_label.text = "月面模式：固定地点观测，随月球自转\n按住右键环顾 · 滚轮缩放 · 方位按钮查看东南西北\n换地点请打开“月面地点”；离开月面请选择观测入口"
 	else:
 		help_label.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
+
+	if photo_requested and not photographing:
+		capture_photo()
 
 func update_target_status() -> void:
 	target_status.text = TargetStatus.describe(selected_target, anchor, surface_mode, tracking_button.button_pressed, tracking_applied, BODY_NAMES)
@@ -771,7 +840,7 @@ func update_surface_overlay() -> void:
 		if surface_mode and world_positions.is_empty():
 			surface_info.text = "星历超出范围，请在观测控制页恢复日期"
 		return
-	ground.material.set_shader_parameter("grid_enabled", grid_toggle.button_pressed)
+	ground.material.set_shader_parameter("grid_enabled", grid_toggle.button_pressed and not immersive and not photographing)
 	ground.material.set_shader_parameter("east_direction", surface_frame.east)
 	ground.material.set_shader_parameter("north_direction", surface_frame.north)
 	ground.material.set_shader_parameter("camera_basis", camera.basis)
