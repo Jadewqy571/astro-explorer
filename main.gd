@@ -82,6 +82,9 @@ var material: ShaderMaterial
 var observer := Vector3.ZERO
 var speed := 0.5
 var captured := false
+var dragging := false
+var drag_pending := Vector2.ZERO
+var drag_started := false
 var hud: Label
 var details: Label
 var stars: Array
@@ -177,7 +180,7 @@ func _ready() -> void:
 	ui.add_child(target_status)
 	var help := Label.new()
 	help_label = help
-	help.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
+	help.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　左键拖动星空　右键环顾\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
 	help.position = Vector2(24, 625)
 	ui.add_child(help)
 	var reticle := Label.new()
@@ -367,6 +370,7 @@ func set_travel_speed(index: int) -> void:
 	speed = [0.01, 0.1, 1.0][index]
 
 func release_mouse() -> void:
+	dragging = false
 	captured = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -424,8 +428,22 @@ func _input(event: InputEvent) -> void:
 		set_immersive(false)
 		tabs.current_tab = help_tab.get_index()
 		get_viewport().set_input_as_handled()
+	# Only start on unhandled sky presses. Continue across panels until release.
+	if dragging and event is InputEventMouseMotion:
+		var movement := Vector2(event.relative)
+		if not drag_started:
+			drag_pending += movement
+			if drag_pending.length() < 4.0:
+				return
+			drag_started = true
+			movement = drag_pending
+		var radians_per_pixel := 2.0 * tan(deg_to_rad(camera.fov) / 2.0) / get_viewport().get_visible_rect().size.y
+		rotate_view(movement * radians_per_pixel)
+		get_viewport().set_input_as_handled()
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		dragging = false
 	# Release even if the pointer is over a UI control.
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed and captured:
 		release_mouse()
 
 func _notification(what: int) -> void:
@@ -434,10 +452,16 @@ func _notification(what: int) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 			var focused := get_viewport().gui_get_focus_owner()
 			if focused != null:
 				focused.release_focus()
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				dragging = not captured
+				drag_pending = Vector2.ZERO
+				drag_started = false
+				return
+			dragging = false
 			captured = true
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -445,13 +469,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			zoom_slider.value *= 1.15
 	if event is InputEventMouseMotion and captured:
-		tracking_button.button_pressed = false
-		var sensitivity := 0.002 * camera.fov / 70.0
-		camera.rotate(surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.UP, -event.relative.x * sensitivity)
-		camera.rotate_object_local(Vector3.RIGHT, -event.relative.y * sensitivity)
-		camera.basis = camera.basis.orthonormalized()
-		if surface_mode and not surface_frame.is_empty():
-			surface_rotation = local_surface_basis().inverse() * camera.basis
+		rotate_view(-event.relative * (0.002 * camera.fov / 70.0))
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_ESCAPE:
@@ -460,6 +478,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F: inspect_star()
 			KEY_EQUAL, KEY_PLUS: limit = minf(limit + 0.5, 14)
 			KEY_MINUS: limit = maxf(limit - 0.5, 0)
+
+func rotate_view(angles: Vector2) -> void:
+	tracking_button.button_pressed = false
+	camera.rotate(surface_frame.up if surface_mode and not surface_frame.is_empty() else Vector3.UP, angles.x)
+	camera.rotate_object_local(Vector3.RIGHT, angles.y)
+	camera.basis = camera.basis.orthonormalized()
+	if surface_mode and not surface_frame.is_empty():
+		surface_rotation = local_surface_basis().inverse() * camera.basis
 
 func axis(positive: Key, negative: Key) -> float:
 	return float(Input.is_physical_key_pressed(positive)) - float(Input.is_physical_key_pressed(negative))
@@ -501,12 +527,12 @@ func _process(delta: float) -> void:
 	material.set_shader_parameter("limiting_magnitude", limit)
 	hud.text = "星空探索\n%d 颗真实恒星 · HYG / J2000\n移动速度 %.2f pc/s · 视野 %.1f°" % [stars.size(), speed, camera.fov]
 	if not anchor.is_empty():
-		hud.text = "%s附近观测\n移动速度 %.0f km/s · 视野 %.1f°\n按住右键环顾 · 按 R 重新对准" % [BODY_NAMES[anchor], local_speed, camera.fov]
+		hud.text = "%s附近观测\n移动速度 %.0f km/s · 视野 %.1f°\n左键拖动星空 · 按 R 重新对准" % [BODY_NAMES[anchor], local_speed, camera.fov]
 	if surface_mode:
 		hud.text = "月面观星 · 固定地点\n纬度 %.2f° / 经度 %.2f° · 高度 %.1f m\n视野 %.1f° · 球面地平线" % [latitude, longitude, height_m, camera.fov]
-		help_label.text = "月面模式：固定地点观测，随月球自转\n按住右键环顾 · 滚轮缩放 · 方位按钮查看东南西北\n换地点请打开“月面地点”；离开月面请选择观测入口"
+		help_label.text = "月面模式：固定地点观测，随月球自转\n左键拖动星空 · 滚轮缩放 · 方位按钮查看东南西北\n换地点请打开“月面地点”；离开月面请选择观测入口"
 	else:
-		help_label.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　按住右键拖动：环顾　松开：操作面板\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
+		help_label.text = "先选右侧观测入口，目标会自动居中放大\n滚轮：放大 / 缩小　左键拖动星空　右键环顾\n按住右键时 WASD 移动，空格 / Ctrl 升降　R：重新对准　F：查星"
 
 	if photo_requested and not photographing:
 		capture_photo()
@@ -722,7 +748,7 @@ func build_surface_controls() -> void:
 	panel.add_theme_constant_override("separation", 5)
 	tabs.add_child(panel)
 	var description := Label.new()
-	description.text = "月球球面观测 · IAU_MOON\n纬度北正南负，经度东正西负\n月面模式固定地点；右键环顾、滚轮缩放"
+	description.text = "月球球面观测 · IAU_MOON\n纬度北正南负，经度东正西负\n月面模式固定地点；左键拖动星空、滚轮缩放"
 	panel.add_child(description)
 	lunar_demo = Button.new()
 	lunar_demo.text = "月面看地球 · 2026-11-15 UTC（暂停）"

@@ -56,6 +56,23 @@ func run() -> void:
 	check(app.camera.fov == 70 and not app.tracking_button.button_pressed, "Star preset restores wide view")
 	app._unhandled_input(mouse) # released button must not recapture
 	check(not app.captured, "Released mouse cannot enter look mode")
+	app.enter_surface()
+	app._process(0)
+	var before: Basis = app.camera.basis
+	mouse.button_index = MOUSE_BUTTON_LEFT
+	mouse.pressed = true
+	app._unhandled_input(mouse)
+	motion.relative = Vector2(1, 0)
+	app._input(motion)
+	check(app.camera.basis.is_equal_approx(before), "Click jitter ignored")
+	motion.relative = Vector2(60, 10)
+	app._input(motion)
+	var after: Basis = app.camera.basis
+	mouse.pressed = false
+	app._input(mouse)
+	app._input(motion)
+	app._process(0)
+	check(app.surface_mode and not before.is_equal_approx(after) and after.is_equal_approx(app.camera.basis), "Lunar drag persists and stops on release")
 	print("Control regression failures: ", failures)
 	app.queue_free()
 	quit(1 if failures else 0)
