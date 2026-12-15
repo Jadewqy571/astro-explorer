@@ -138,3 +138,9 @@ F10 隐藏或恢复界面和网格，Esc 退出沉浸，F1 返回帮助。左键
 ## 低开销球面绘制
 
 月球贴图来自 NASA GSFC / ASU [LROC 2K 彩色地图](https://svs.gsfc.nasa.gov/vis/a000000/a004700/a004720/lroc_color_poles_2k.tif)，转换为 JPEG，以 IAU_MOON 姿态定向。地球可在 data/earth.jpg 放置有权使用的经纬等距地图（北朝上，中央为零度经线）。本机预览使用 [Three.js 示例图](https://threejs.org/examples/textures/planets/earth_atmos_2048.jpg)，未随仓库分发。缺图时回退到基础颜色。地球用 UTC 近似 UT1 计算旋转角，忽略极移、岁差章动。边缘蓝光、夜面补光和太阳边缘变暗均为视觉近似，无实时天气或体积云。贴图启动时生成多级纹理，当前仅验证源码运行。
+
+## 浏览器星图预览
+
+在安装了 Python 3 的 Windows 上双击 Web.cmd，或运行 python web/serve.py。浏览器会打开仅本机可访问的临时地址，关闭启动窗口即可停止服务。无需 Godot 或外部网络。拖动环顾、滚轮缩放、点击查看资料，底部切换六组导览。支持部分中文星名、星表名称和 HYG 编号。
+
+本页按 HYG 4.1 的 J2000 赤经赤纬投影，星色和亮度为示意，未接入实时星历、月面地平线或三维飞行。星表授权见 data/HYG-LICENSE.md。可选浏览器测试需安装 Python Playwright 和 Edge，运行 python web/check.py。
