@@ -1,4 +1,5 @@
 extends Node3D
+var guide = preload("res://ui/star_guide.gd").new()
 const CameraOrientation = preload("res://ui/camera_orientation.gd")
 const TargetStatus = preload("res://ui/target_status.gd")
 const HorizonMarkers = preload("res://ui/horizon_markers.gd")
@@ -269,6 +270,8 @@ func _ready() -> void:
 	time_panel.add_child(solar_status)
 	build_surface_controls()
 	build_bookmark_controls()
+	ui.add_child(guide)
+	guide.build(self, tabs)
 	help_tab = QuickHelp.build(tabs, onboarding_path, ephemeris.data.start_unix, ephemeris.data.end_unix)
 	if QuickHelp.should_open(onboarding_path):
 		tabs.current_tab = help_tab.get_index()
@@ -461,6 +464,10 @@ func show_star(selected: Dictionary, observation: Dictionary) -> void:
 	if selected.distance_known:
 		distance_text = "距观察者 %.3f pc（目录估计）" % observation.distance
 	details.text = "%s / HYG %d\n赤经 %.5f h · 赤纬 %.5f°\n目录星等 %.2f · 当前星等 %.2f\n%s" % [selected.name, selected.id, selected.ra_hours, selected.dec_degrees, selected.mag, observation.magnitude, distance_text]
+
+	var identity: String = guide.identify(int(selected.id))
+	if not identity.is_empty():
+		details.text += "\n" + identity
 
 func search_target(query: String) -> void:
 	matches = CatalogSearch.find(stars, query)
