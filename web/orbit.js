@@ -118,6 +118,12 @@ export async function create(stars) {
     $('orbitInfo').querySelector('strong').textContent=animation?'飞往'+names[target]:titles[target]
     $('orbitInfo').querySelector('span').textContent=animation?'航行中…':
       '距表面 '+Math.round(distance-radii[target]).toLocaleString()+' km'+(maps[target]?'':' · 纯色示意')
+    // Full geometric disk diameters, including bodies outside the viewport.
+    $('diameters').textContent=animation?'':'视直径　'+centers.map((center,i)=>{
+      const ratio=radii[i]/camera.position.distanceTo(center)
+      const degrees=T.MathUtils.radToDeg(2*Math.asin(ratio))
+      return names[i]+' '+degrees.toFixed(3)+'°'
+    }).join(' · ')
     $('earth').classList.toggle('active',target===0)
     $('moon').classList.toggle('active',target===1)
   }

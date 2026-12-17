@@ -1,5 +1,7 @@
 """Optional browser smoke test. Requires Python Playwright and Edge."""
 from datetime import datetime, timedelta, timezone
+import math
+import re
 from threading import Thread
 
 from playwright.sync_api import sync_playwright
@@ -39,16 +41,31 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.click("#snapshotTime")
     local = instant.astimezone(timezone(timedelta(hours=8)))
     assert page.inner_text("#snapshotTime") == local.strftime("%Y-%m-%d %H:%M 北京时间")
+    def diameters():
+        text = page.inner_text("#diameters")
+        return [float(value) for value in re.findall(r"([0-9.]+)°", text)]
+
+    # At desktop reset the camera is 3.6 radii from the current center.
+    expected = math.degrees(2 * math.asin(1 / 3.6))
+    earth_view = diameters()
+    assert abs(earth_view[0] - expected) < .00051
+    assert .45 < earth_view[1] < .55
     page.click("#marker")
     page.wait_for_function("document.querySelector('strong').textContent.includes('Moon')", timeout=8000)
+    moon_view = diameters()
+    assert abs(moon_view[1] - expected) < .00051
+    assert 1.7 < moon_view[0] < 2
     page.click("#near")
+    assert abs(diameters()[1] - math.degrees(2 * math.asin(1 / (3.6 * .8)))) < .00051
     page.mouse.move(640,360)
     page.mouse.down()
     page.mouse.move(760,340)
     page.mouse.up()
     page.click("#home")
+    assert diameters() == moon_view
     page.click("#earth")
     page.wait_for_function("document.querySelector('strong').textContent.includes('Earth')", timeout=8000)
+    assert diameters() == earth_view
     page.click("#mode")
     assert page.inner_text("h2") == "天狼星"
     page.set_viewport_size({"width": 390, "height": 800})
