@@ -34,6 +34,8 @@ h2{margin:18px 0 4px;font-size:25px;overflow-wrap:anywhere}
 #sub,dt{color:#9eb2ca}
 dl{display:grid;grid-template-columns:auto 1fr;gap:14px 0;border-top:1px solid #ffffff21;padding-top:18px;margin:20px 0}
 dd{text-align:right;margin:0;font-variant-numeric:tabular-nums}
+#measure{width:100%;color:var(--a);margin-top:4px}
+#angle{color:#ffda97;overflow-wrap:anywhere;text-align:center;font-size:13px}
 #focus{width:100%;background:var(--a);color:#062232;font-weight:600}
 nav{bottom:68px;width:auto;display:flex;padding:5px;max-width:96%;overflow:auto}
 a{color:inherit}
@@ -61,6 +63,8 @@ a{color:inherit}
 <aside class="glass" hidden>
 <button id="close" aria-label="关闭资料">×</button><small>✦　恒星资料</small>
 <h2></h2><div id="sub"></div><dl></dl><button id="focus">对准这颗星</button>
+<button id="measure">设为测角起点</button>
+<div id="angle" role="status"></div>
 </aside>
 <div id="orbit">
 <canvas id="space" aria-label="拖动环绕，滚轮调整距离"></canvas>

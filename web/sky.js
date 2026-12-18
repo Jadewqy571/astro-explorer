@@ -80,6 +80,18 @@ function draw() {
   }
   ctx.globalAlpha = 1
   ctx.font = '13px "Microsoft Yahei",sans-serif'
+  if(reference && visible.has(reference.id)) {
+    const start = visible.get(reference.id)
+    if(selected && visible.has(selected.id)) {
+      ctx.setLineDash([5,5])
+      line([start,visible.get(selected.id)],'#ffda97aa')
+      ctx.setLineDash([])
+    }
+    ctx.strokeStyle = '#ffda97'
+    ctx.beginPath()
+    ctx.arc(...start,10,0,2*Math.PI)
+    ctx.stroke()
+  }
   const placed = []
   for(const [star,x,y] of points.slice().reverse()) {
     if(star===selected) {
@@ -99,8 +111,32 @@ function draw() {
 function refresh() {
   if(stars && !frame) frame = requestAnimationFrame(draw)
 }
+let reference = null
+function updateAngle() {
+  $('#measure').textContent = reference ? '清除测角起点' : '设为测角起点'
+  const label = $('#angle')
+  if(!reference) {
+    label.textContent = ''
+    return
+  }
+  const name = names[reference.id] || reference.name
+  if(selected===reference) {
+    label.textContent = '请点选或搜索另一颗星'
+    return
+  }
+  // For unit directions the chord length is 2 sin(angle / 2).
+  const chord = Math.hypot(...reference.vec.map((x,i)=>x-selected.vec[i]))
+  const angle = 2*Math.asin(Math.min(1,chord/2))/rad
+  label.textContent = '与'+name+'相距 '+angle.toFixed(3)+'°'
+}
+$('#measure').onclick=()=>{
+  reference = reference ? null : selected
+  updateAngle()
+  refresh()
+}
 function show(star,center=false) {
   selected = star
+  updateAngle()
   $('aside').hidden = false
   $('h2').textContent = names[star.id] || star.name
   $('#sub').textContent = (names[star.id]?star.name+' · ':'')+'HYG '+star.id
@@ -171,7 +207,7 @@ for(const id of ['lines','labels','grid']) $('#'+id).onclick=e=>{
 $('#plus').onclick=()=>zoom(.8)
 $('#minus').onclick=()=>zoom(1.25)
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
-$('#close').onclick=()=>{$('aside').hidden=true;selected=null;refresh()}
+$('#close').onclick=()=>{$('aside').hidden=true;selected=null;reference=null;refresh()}
 $('#focus').onclick=()=>show(selected,true)
 window.onresize=refresh
 input.oninput=()=>{

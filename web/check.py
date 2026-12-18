@@ -22,6 +22,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     x, y = page.evaluate("visible.get(26246)")
     page.mouse.click(x, y)
     assert page.inner_text("h2") == "参宿二"
+    page.click("#measure")
+    assert "另一颗星" in page.inner_text("#angle")
     old = page.evaluate("ra")
     page.mouse.move(500, 300)
     page.mouse.down()
@@ -31,7 +33,18 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.fill("input", "天狼星")
     page.press("input", "Enter")
     assert page.inner_text("h2") == "天狼星"
+    # Compare the rendered chord-based result against the spherical cosine rule.
+    catalog = page.request.get(page.url + "stars.json").json()["stars"]
+    a, b = [next(s for s in catalog if s["id"] == key) for key in (26246, 32263)]
+    d1, d2 = [math.radians(s["dec_degrees"]) for s in (a, b)]
+    delta = math.radians(15 * (a["ra_hours"] - b["ra_hours"]))
+    cosine = math.sin(d1)*math.sin(d2) + math.cos(d1)*math.cos(d2)*math.cos(delta)
+    angle = f"与参宿二相距 {math.degrees(math.acos(cosine)):.3f}°"
+    assert page.inner_text("#angle") == angle
     page.click("#plus")
+    assert page.inner_text("#angle") == angle
+    page.click("#measure")
+    assert not page.inner_text("#angle")
     assert page.evaluate("fov") < 34
     page.click("#mode")
     page.wait_for_selector("#marker", timeout=7000)
