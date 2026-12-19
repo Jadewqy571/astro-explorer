@@ -43,9 +43,27 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert page.inner_text("#angle") == angle
     page.click("#plus")
     assert page.inner_text("#angle") == angle
+    assert page.evaluate("fov") < 34
+    page.evaluate("zoom(.05)")
+    page.wait_for_function("!frame")
+    assert not page.evaluate("visible.has(26246)")
+    page.click("#fitPair")
+    page.wait_for_function("!frame")
+    for key in (26246, 32263):
+        x, y = page.evaluate("id => visible.get(id)", key)
+        assert page.evaluate("([x,y]) => document.elementFromPoint(x,y).id === 'sky'", [x, y])
+    assert page.inner_text("#angle") == angle
+    page.fill("input", "织女星")
+    page.press("input", "Enter")
+    before = page.evaluate("[ra,dec,fov]")
+    page.click("#fitPair")
+    assert "无法同屏" in page.inner_text("#fitPair")
+    assert page.evaluate("[ra,dec,fov]") == before
     page.click("#measure")
     assert not page.inner_text("#angle")
-    assert page.evaluate("fov") < 34
+    assert not page.is_visible("#fitPair")
+    page.fill("input", "天狼星")
+    page.press("input", "Enter")
     page.click("#mode")
     page.wait_for_selector("#marker", timeout=7000)
     snapshot = page.request.get(page.url + "snapshot.json").json()
@@ -84,6 +102,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.set_viewport_size({"width": 390, "height": 800})
     page.click("nav button:first-child")
     assert not page.is_visible("aside")
+    page.fill("input", "参宿二")
+    page.press("input", "Enter")
+    page.click("#measure")
+    page.fill("input", "天狼星")
+    page.press("input", "Enter")
+    page.click("#fitPair")
+    page.wait_for_function("!frame")
+    assert not page.is_visible("aside")
+    x, y = page.evaluate("visible.get(32263)")
+    page.mouse.click(x, y)
+    assert page.is_visible("aside") and page.inner_text("#angle") == angle
     # Inject a different instant to exercise date rollover independently of the bundled snapshot.
     snapshot["unix"] = datetime(2026, 12, 31, 19, 30, tzinfo=timezone.utc).timestamp()
     page.route("**/snapshot.json", lambda route: route.fulfill(json=snapshot))

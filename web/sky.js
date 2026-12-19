@@ -113,6 +113,8 @@ function refresh() {
 }
 let reference = null
 function updateAngle() {
+  $('#fitPair').hidden = !reference || selected===reference
+  $('#fitPair').textContent = '两星同屏'
   $('#measure').textContent = reference ? '清除测角起点' : '设为测角起点'
   const label = $('#angle')
   if(!reference) {
@@ -128,6 +130,32 @@ function updateAngle() {
   const chord = Math.hypot(...reference.vec.map((x,i)=>x-selected.vec[i]))
   const angle = 2*Math.asin(Math.min(1,chord/2))/rad
   label.textContent = '与'+name+'相距 '+angle.toFixed(3)+'°'
+}
+$('#fitPair').onclick=()=>{
+  // The normalized sum bisects the shorter great-circle arc.
+  const [x,y,z] = reference.vec.map((v,i)=>v+selected.vec[i])
+  const a = Math.atan2(y,x), d = Math.atan2(z,Math.hypot(x,y))
+  const compact = innerWidth<=850
+  const cx = innerWidth*(compact ? .5 : .415), cy = innerHeight*.47
+  const right = compact ? innerWidth : $('aside').getBoundingClientRect().left
+  const horizontal = Math.min(cx-$('section').getBoundingClientRect().right,right-cx)-24
+  const vertical = Math.min(cy-112,$('nav').getBoundingClientRect().top-cy)-24
+  // Both projected offsets have the same magnitude and opposite signs.
+  const [u,v,w] = reference.vec
+  const depth = Math.hypot(x,y,z)/2
+  const dx = u*Math.sin(a)-v*Math.cos(a)
+  const dy = (u*Math.cos(a)+v*Math.sin(a))*Math.sin(d)-w*Math.cos(d)
+  const tangent = Math.max(Math.abs(dx)/horizontal,Math.abs(dy)/vertical)*innerHeight/(2*depth)
+  const required = 2*Math.atan(tangent)/rad
+  if(depth<.01 || horizontal<=0 || vertical<=0 || required>115) {
+    $('#fitPair').textContent = '当前视场无法同屏'
+    return
+  }
+  ra = a
+  dec = d
+  fov = clamp(required*1.1,2,115)
+  if(compact) $('aside').hidden = true
+  refresh()
 }
 $('#measure').onclick=()=>{
   reference = reference ? null : selected
