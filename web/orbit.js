@@ -24,7 +24,12 @@ export async function create(stars) {
   }
   displayTime()
   $('separation').textContent = '地月 '+Math.round(centers[1].length()).toLocaleString()+' km'
-  const sunlight = V(...data.earth_sun).normalize().negate()
+  // Geocentric frame: the phase angle is measured at the Moon.
+  const sun = V(...data.earth_sun).negate()
+  const sunlight = centers.map(center=>sun.clone().sub(center).normalize())
+  const moonToEarth = centers[1].clone().negate().normalize()
+  const cosPhase = T.MathUtils.clamp(sunlight[1].dot(moonToEarth),-1,1)
+  $('moonLight').textContent = '地心所见　月盘照亮 '+((1+cosPhase)*50).toFixed(1)+'%'
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(50,1,10,3000000)
   camera.up.copy(north)
@@ -36,7 +41,7 @@ export async function create(stars) {
   const bodies = radii.map((radius,i)=>{
     const map = maps[i]
     const shader = new T.ShaderMaterial({
-      uniforms:{surface:{value:map},sun:{value:sunlight}},
+      uniforms:{surface:{value:map},sun:{value:sunlight[i]}},
       vertexShader:`
         varying vec2 st;
         varying vec3 n,p;
@@ -131,7 +136,7 @@ export async function create(stars) {
     const back=centers[1].clone().normalize().multiplyScalar(i?1:-1)
     const side=V().crossVectors(north,back).normalize()
     const angle=Math.min(.49,camera.aspect*.34)
-    back.addScaledVector(side,Math.sign(side.dot(sunlight))*Math.tan(angle)).normalize()
+    back.addScaledVector(side,Math.sign(side.dot(sunlight[i]))*Math.tan(angle)).normalize()
     return [Math.atan2(back.y,back.x),Math.asin(back.z),radii[i]*Math.max(3.6,3.4/camera.aspect)]
   }
   function reset() {

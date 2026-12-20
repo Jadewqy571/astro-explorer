@@ -67,6 +67,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.click("#mode")
     page.wait_for_selector("#marker", timeout=7000)
     snapshot = page.request.get(page.url + "snapshot.json").json()
+    # Independent cosine rule using the three sides of the Sun-Earth-Moon triangle.
+    earth_sun = snapshot["earth_sun"]
+    moon_earth = snapshot["moon_earth"]
+    moon_sun = math.hypot(*(a+b for a,b in zip(earth_sun, moon_earth)))
+    distance = math.hypot(*moon_earth)
+    cosine = (distance**2 + moon_sun**2 - math.hypot(*earth_sun)**2) / (2*distance*moon_sun)
+    illumination = page.inner_text("#moonLight")
+    assert illumination.endswith(f"{50*(1+cosine):.1f}%")
     instant = datetime.fromtimestamp(snapshot["unix"], timezone.utc)
     assert page.inner_text("#snapshotTime") == instant.strftime("%Y-%m-%d %H:%M UTC")
     page.click("#snapshotTime")
@@ -83,6 +91,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert .45 < earth_view[1] < .55
     page.click("#marker")
     page.wait_for_function("document.querySelector('strong').textContent.includes('Moon')", timeout=8000)
+    assert page.inner_text("#moonLight") == illumination
     moon_view = diameters()
     assert abs(moon_view[1] - expected) < .00051
     assert 1.7 < moon_view[0] < 2
@@ -115,6 +124,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert page.is_visible("aside") and page.inner_text("#angle") == angle
     # Inject a different instant to exercise date rollover independently of the bundled snapshot.
     snapshot["unix"] = datetime(2026, 12, 31, 19, 30, tzinfo=timezone.utc).timestamp()
+    # Orthogonal Moon-to-Earth and Moon-to-Sun vectors give a half-lit disk.
+    snapshot["moon_earth"] = [384400, 0, 0]
+    snapshot["earth_sun"] = [-384400, -149600000, 0]
     page.route("**/snapshot.json", lambda route: route.fulfill(json=snapshot))
     page.reload()
     page.click("#mode")
@@ -124,6 +136,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert page.inner_text("#snapshotTime") == "2027-01-01 03:30 北京时间"
     page.click("#snapshotTime")
     assert page.inner_text("#snapshotTime") == "2026-12-31 19:30 UTC"
+    assert page.inner_text("#moonLight").endswith("50.0%")
     assert not errors, errors
     browser.close()
     server.shutdown()
