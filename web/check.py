@@ -80,6 +80,30 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.click("#snapshotTime")
     local = instant.astimezone(timezone(timedelta(hours=8)))
     assert page.inner_text("#snapshotTime") == local.strftime("%Y-%m-%d %H:%M 北京时间")
+
+    epoch = page.url + "epoch/"
+    stamp = int(snapshot["unix"])
+    assert page.request.get(epoch + str(stamp)).json() == snapshot
+    for boundary in (1767225600, 1830297600):
+        assert page.request.get(epoch + str(boundary)).ok
+    for invalid in (1767222000, 1830301200, stamp + 1):
+        assert page.request.get(epoch + str(invalid)).status == 404
+    original = page.inner_text("#separation")
+    for button, days in [("nextDay", 1), ("prevDay", 0), ("prevDay", -1), ("initialTime", 0)]:
+        page.click("#" + button)
+        expected_time = (local + timedelta(days=days)).strftime("%Y-%m-%d %H:%M 北京时间")
+        page.wait_for_function("t => document.querySelector('#snapshotTime').textContent === t",
+                               arg=expected_time, timeout=5000)
+        assert (page.inner_text("#separation") == original) == (days == 0)
+        assert (page.inner_text("#moonLight") == illumination) == (days == 0)
+    page.route("**/epoch/*", lambda route: route.fulfill(status=404))
+    page.click("#prevDay")
+    page.wait_for_selector("#timeError", timeout=3000)
+    assert page.inner_text("#separation") == original
+    assert page.inner_text("#snapshotTime") == local.strftime("%Y-%m-%d %H:%M 北京时间")
+    page.click("#initialTime")
+    assert not page.inner_text("#timeError")
+
     def diameters():
         text = page.inner_text("#diameters")
         return [float(value) for value in re.findall(r"([0-9.]+)°", text)]

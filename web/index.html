@@ -50,6 +50,9 @@ a{color:inherit}
 #orbitBar,#stats,#marker{position:fixed;left:50%;transform:translateX(-50%);white-space:nowrap}
 #orbitBar{bottom:44px;padding:5px}
 #stats button{padding:4px;color:var(--a)}
+#timeError{position:fixed;bottom:120px;left:50%;transform:translateX(-50%);color:#ffda97}
+#stats button:disabled{opacity:.5;cursor:default}
+@media(max-width:560px){#stats #separation{display:block;text-align:center}#orbit #orbitBar{bottom:58px}}
 #stats{bottom:10px;font-size:12px;color:#afc4de}
 #marker{transform:translate(-50%,-50%);color:#bffaff;padding:6px 18px 48px;text-shadow:0 1px 5px black}
 #marker:after{content:"";display:block;width:1px;height:21px;background:#8ee5ed99;margin:4px auto 0}
@@ -72,7 +75,7 @@ a{color:inherit}
 <button id="marker"></button>
 <div id="orbitInfo"><small>地月系统　/　DE440s</small><strong></strong><span></span><div id="diameters"></div><div id="moonLight"></div></div>
 <div id="orbitBar" class="glass"><button id="earth">地球</button><button id="moon">月球</button><button id="home">重置视角</button><button id="near">＋</button><button id="far">−</button></div>
-<div id="stats"><button id="snapshotTime" title="切换 UTC / 北京时间，仅改变快照时间显示"></button> · <span id="separation"></span></div></div>
+<div id="timeError" role="status"></div><div id="stats"><button id="prevDay">前一天</button> <button id="snapshotTime" title="切换 UTC / 北京时间，仅改变快照时间显示"></button> <button id="nextDay">后一天</button> <button id="initialTime">初始时间</button> <span id="separation"></span></div></div>
 <header>
 <b><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="13"/><ellipse cx="20" cy="20" rx="21" ry="6" transform="rotate(-35 20 20)"/><circle cx="21" cy="16" r="2" fill="currentColor"/></svg>Astro Explorer</b>
 <form class="glass"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><input type="search" placeholder="搜索恒星、英文名或 HYG 编号" aria-label="搜索恒星" autocomplete="off"></form>

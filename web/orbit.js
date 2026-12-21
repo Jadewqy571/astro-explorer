@@ -9,8 +9,10 @@ const names = ['地球','月球']
 const titles = ['地球　Earth','月球　Moon']
 
 export async function create(stars) {
-  const data = await (await fetch('/snapshot.json')).json()
-  const centers = [V(), V(...data.moon_earth)]
+  const initial = await (await fetch('/snapshot.json')).json()
+  let data = initial
+  const centers = [V(), V()]
+  const sunlight = [V(), V()]
   // The scene stays at one instant regardless of the displayed time zone.
   const clock = $('snapshotTime')
   let beijing = false
@@ -22,14 +24,6 @@ export async function create(stars) {
     beijing = !beijing
     displayTime()
   }
-  displayTime()
-  $('separation').textContent = '地月 '+Math.round(centers[1].length()).toLocaleString()+' km'
-  // Geocentric frame: the phase angle is measured at the Moon.
-  const sun = V(...data.earth_sun).negate()
-  const sunlight = centers.map(center=>sun.clone().sub(center).normalize())
-  const moonToEarth = centers[1].clone().negate().normalize()
-  const cosPhase = T.MathUtils.clamp(sunlight[1].dot(moonToEarth),-1,1)
-  $('moonLight').textContent = '地心所见　月盘照亮 '+((1+cosPhase)*50).toFixed(1)+'%'
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(50,1,10,3000000)
   camera.up.copy(north)
@@ -68,15 +62,32 @@ export async function create(stars) {
         }`
     })
     const body = new T.Mesh(new T.SphereGeometry(radius,128,80),shader)
-    body.position.copy(centers[i])
-    // SphereGeometry: equator at u=.5 faces +X, east is -Z.
-    const days = data.unix/86400-10957.5
-    if(i) body.quaternion.fromArray(data.moon)
-    else body.rotateZ(2*Math.PI*(.779057273264+1.0027378119113546*days))
-    body.rotateX(Math.PI/2)
     scene.add(body)
     return body
   })
+
+  function applyTime(sample) {
+    data=sample
+    centers[1].fromArray(data.moon_earth)
+    displayTime()
+    $('separation').textContent = '地月 '+Math.round(centers[1].length()).toLocaleString()+' km'
+    // Geocentric frame: the phase angle is measured at the Moon.
+    const sun = V(...data.earth_sun).negate()
+    centers.forEach((center,i)=>sunlight[i].copy(sun).sub(center).normalize())
+    const moonToEarth = centers[1].clone().negate().normalize()
+    const cosPhase = T.MathUtils.clamp(sunlight[1].dot(moonToEarth),-1,1)
+    $('moonLight').textContent = '地心所见　月盘照亮 '+((1+cosPhase)*50).toFixed(1)+'%'
+    bodies.forEach((body,i)=>{
+      body.quaternion.identity()
+      body.position.copy(centers[i])
+      // SphereGeometry: equator at u=.5 faces +X, east is -Z.
+      const days = data.unix/86400-10957.5
+      if(i) body.quaternion.fromArray(data.moon)
+      else body.rotateZ(2*Math.PI*(.779057273264+1.0027378119113546*days))
+      body.rotateX(Math.PI/2)
+    })
+  }
+  applyTime(initial)
 
   const geometry = new T.BufferGeometry()
   const xyz=[], brightness=[]
@@ -146,6 +157,31 @@ export async function create(stars) {
     ;[lon,lat,distance]=preset(target)
     draw()
   }
+  async function changeDay(offset) {
+    $('timeError').textContent=''
+    const buttons = [$('prevDay'), $('nextDay'), $('initialTime')]
+    buttons.forEach(button=>button.disabled=true)
+    try {
+      let sample=initial
+      if(offset) {
+        const response=await fetch('/epoch/'+(data.unix+offset*86400))
+        if(!response.ok) {
+          $('timeError').textContent=response.status===404?'已到星历边界':'读取失败，请重试'
+          return
+        }
+        sample=await response.json()
+      }
+      applyTime(sample)
+      reset()
+    } catch {
+      $('timeError').textContent='读取失败，请重试'
+    } finally {
+      buttons.forEach(button=>button.disabled=false)
+    }
+  }
+  $('prevDay').onclick=()=>changeDay(-1)
+  $('nextDay').onclick=()=>changeDay(1)
+  $('initialTime').onclick=()=>changeDay(0)
   function fly(i) {
     if(animation) return
     if(i===target) return reset()

@@ -1,5 +1,7 @@
 """Serve only the public sky viewer assets on loopback."""
+import json
 import webbrowser
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -17,14 +19,45 @@ FILES = {
 }
 
 
+@lru_cache(maxsize=1)
+def tables():
+    root = HERE.parent / "data"
+    return tuple(json.loads((root / name).read_bytes())
+                 for name in ("ephemeris.json", "lunar_orientation.json"))
+
+
+def snapshot_at(unix):
+    ephemeris, orientation = tables()
+    indices = []
+    for table in (ephemeris, orientation):
+        index, remainder = divmod(unix - table["start_unix"], table["step_seconds"])
+        if remainder or not table["start_unix"] <= unix <= table["end_unix"]:
+            return None
+        indices.append(int(index))
+    i, j = indices
+    states = ephemeris["states"]
+    return dict(unix=unix, moon=orientation["quaternions_xyzw"][j],
+                moon_earth=states["moon_earth"][i][:3], earth_sun=states["earth_sun"][i][:3])
+
+
 class Viewer(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith("/epoch/"):
+            stamp = self.path[7:]
+            if not (len(stamp) == 10 and stamp.isdecimal()):
+                return self.send_error(400)
+            sample = snapshot_at(int(stamp))
+            if sample is None:
+                return self.send_error(404)
+            return self.reply(json.dumps(sample).encode(), "application/json")
         if self.path not in FILES:
             return self.send_error(404)
         path, mime = FILES[self.path]
         if not path.is_file():
             return self.send_error(404)
-        data = path.read_bytes()
+        self.reply(path.read_bytes(), mime)
+
+    def reply(self, data, mime):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
