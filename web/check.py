@@ -111,6 +111,27 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert page.input_value("#epochDate") == "2026-12-31"
     assert page.input_value("#epochHour") == "19"
     page.click("#cancelTime")
+    track = page.request.get(page.url + "track/" + str(stamp)).json()
+    assert len(track) == 49 and track[0] == snapshot
+    assert track[-1] == page.request.get(epoch + str(stamp + 48*3600)).json()
+    page.click("#near")
+    altitude = page.inner_text("#orbitInfo span")
+    page.click("#playTime")
+    page.wait_for_function("!document.querySelector('#snapshotTime').textContent.includes('19:00')", timeout=5000)
+    page.click("#playTime")
+    paused = page.inner_text("#snapshotTime")
+    page.wait_for_timeout(300)
+    assert page.inner_text("#snapshotTime") == paused
+    assert page.inner_text("#orbitInfo span") == altitude
+    page.click("#nextDay")
+    page.wait_for_selector("#playTime:enabled")
+    assert page.inner_text("#snapshotTime") == paused.replace("2026-12-31", "2027-01-01")
+    jump("2027-12-29", 23)
+    page.select_option("#rate", "24")
+    page.click("#playTime")
+    page.wait_for_selector("#timeError", timeout=15000)
+    assert page.get_attribute("#playTime", "aria-pressed") == "false"
+    assert page.inner_text("#snapshotTime") == "2028-01-01 00:00 UTC"
     jump("2028-01-01", 0)
     assert page.inner_text("#snapshotTime") == "2028-01-01 00:00 UTC"
     jump("2028-01-01", 1)
@@ -152,7 +173,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.click("#earth")
     page.wait_for_function("document.querySelector('strong').textContent.includes('Earth')", timeout=8000)
     assert diameters() == earth_view
+    page.click("#playTime")
     page.click("#mode")
+    assert page.get_attribute("#playTime", "aria-pressed") == "false"
     assert page.inner_text("h2") == "天狼星"
     page.set_viewport_size({"width": 390, "height": 800})
     page.click("nav button:first-child")

@@ -158,19 +158,89 @@ export async function create(stars) {
     ;[lon,lat,distance]=preset(target)
     draw()
   }
-  async function changeTime(unix) {
+  // Interpolate between adjacent hourly samples, never beyond the last one.
+  function interpolate(track, unix) {
+    const index=Math.floor((unix-track[0].unix)/3600)
+    const a=track[index], b=track[index+1]
+    if(!a || (unix!==a.unix && !b)) throw new RangeError('Outside ephemeris')
+    if(unix===a.unix) return a
+    const t=(unix-a.unix)/3600
+    const position=key=>a[key].map((value,k)=>T.MathUtils.lerp(value,b[key][k],t))
+    const moon=new T.Quaternion().fromArray(a.moon)
+    moon.slerp(new T.Quaternion().fromArray(b.moon),t)
+    return {unix, moon:moon.toArray(), earth_sun:position('earth_sun'), moon_earth:position('moon_earth')}
+  }
+
+  const play=$('playTime')
+  let playback=null
+  function pause() {
+    if(!playback) return
+    playback.abort()
+    playback=null
+    play.textContent='▶ 播放'
+    play.setAttribute('aria-pressed','false')
+  }
+  async function startPlayback() {
+    if(animation) reset()
     $('timeError').textContent=''
-    const buttons = [$('prevDay'), $('nextDay'), $('initialTime'), $('chooseTime')]
+    const session=new AbortController()
+    playback=session
+    play.textContent='Ⅱ 暂停'
+    play.setAttribute('aria-pressed','true')
+    try {
+      while(!session.signal.aborted) {
+        const hour=Math.floor(data.unix/3600)*3600
+        const response=await fetch('/track/'+hour,{signal:session.signal})
+        if(!response.ok) throw new Error('Track unavailable')
+        const track=await response.json()
+        const end=track.at(-1).unix
+        let last=performance.now()
+        while(data.unix<end) {
+          const now=await new Promise(requestAnimationFrame)
+          if(session.signal.aborted) return
+          if(now-last<1000/24) continue
+          const elapsed=Math.min(now-last,250)
+          last=now
+          const unix=Math.min(end,data.unix+elapsed*3.6*Number($('rate').value))
+          applyTime(interpolate(track,unix))
+          focus.copy(centers[target])
+          draw()
+        }
+        if(session.signal.aborted) return
+        if(track.length<49) {
+          $('timeError').textContent='已到星历边界'
+          break
+        }
+      }
+    } catch {
+      if(!session.signal.aborted) $('timeError').textContent='读取失败，请重试'
+    } finally {
+      if(playback===session) pause()
+    }
+  }
+  play.onclick=()=>playback ? pause() : startPlayback()
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) pause()})
+
+  async function changeTime(unix) {
+    pause()
+    $('timeError').textContent=''
+    const buttons = [play, $('prevDay'), $('nextDay'), $('initialTime'), $('chooseTime')]
     buttons.forEach(button=>button.disabled=true)
     try {
       let sample=initial
       if(unix!==initial.unix) {
-        const response=await fetch('/epoch/'+unix)
+        const hour=Math.floor(unix/3600)*3600
+        const response=await fetch((hour===unix?'/epoch/':'/track/')+hour)
         if(!response.ok) {
           $('timeError').textContent=response.status===404?'已到星历边界':'读取失败，请重试'
           return
         }
-        sample=await response.json()
+        const result=await response.json()
+        if(hour!==unix && unix>result.at(-1).unix) {
+          $('timeError').textContent='已到星历边界'
+          return
+        }
+        sample=hour===unix ? result : interpolate(result,unix)
       }
       applyTime(sample)
       reset()
@@ -186,6 +256,7 @@ export async function create(stars) {
   const picker=$('epochPicker'), dateField=$('epochDate'), hourField=$('epochHour')
   for(let h=0;h<24;h++) hourField.add(new Option(String(h).padStart(2,'0')+':00',h))
   $('chooseTime').onclick=()=>{
+    pause()
     const local=new Date((data.unix+zoneOffset())*1000)
     $('epochTitle').textContent='观测时间 · '+(beijing?'北京时间':'UTC')
     const boundaryHour=beijing?'08:00':'00:00'
@@ -203,6 +274,7 @@ export async function create(stars) {
     changeTime(unix)
   }
   function fly(i) {
+    pause()
     if(animation) return
     if(i===target) return reset()
     const from=target
@@ -271,6 +343,7 @@ export async function create(stars) {
   return enabled=>{
     active=enabled
     if(!enabled) {
+      pause()
       drag=null
       if(animation) reset()
       return

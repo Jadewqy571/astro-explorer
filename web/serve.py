@@ -42,13 +42,22 @@ def snapshot_at(unix):
 
 class Viewer(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/epoch/"):
+        if self.path.startswith(("/epoch/", "/track/")):
             stamp = self.path[7:]
             if not (len(stamp) == 10 and stamp.isdecimal()):
                 return self.send_error(400)
             sample = snapshot_at(int(stamp))
             if sample is None:
                 return self.send_error(404)
+            if self.path.startswith("/track/"):
+                # Two days per request, including both endpoints.
+                track = [sample]
+                for hour in range(1, 49):
+                    following = snapshot_at(int(stamp) + hour * 3600)
+                    if following is None:
+                        break
+                    track.append(following)
+                return self.reply(json.dumps(track).encode(), "application/json")
             return self.reply(json.dumps(sample).encode(), "application/json")
         if self.path not in FILES:
             return self.send_error(404)
