@@ -16,8 +16,9 @@ export async function create(stars) {
   // The scene stays at one instant regardless of the displayed time zone.
   const clock = $('snapshotTime')
   let beijing = false
+  const zoneOffset=()=>beijing ? 8*3600 : 0
   function displayTime() {
-    const date = new Date((data.unix + (beijing ? 8*3600 : 0))*1000)
+    const date = new Date((data.unix + zoneOffset())*1000)
     clock.textContent = date.toISOString().slice(0,16).replace('T',' ') + (beijing ? ' 北京时间' : ' UTC')
   }
   clock.onclick = () => {
@@ -157,14 +158,14 @@ export async function create(stars) {
     ;[lon,lat,distance]=preset(target)
     draw()
   }
-  async function changeDay(offset) {
+  async function changeTime(unix) {
     $('timeError').textContent=''
-    const buttons = [$('prevDay'), $('nextDay'), $('initialTime')]
+    const buttons = [$('prevDay'), $('nextDay'), $('initialTime'), $('chooseTime')]
     buttons.forEach(button=>button.disabled=true)
     try {
       let sample=initial
-      if(offset) {
-        const response=await fetch('/epoch/'+(data.unix+offset*86400))
+      if(unix!==initial.unix) {
+        const response=await fetch('/epoch/'+unix)
         if(!response.ok) {
           $('timeError').textContent=response.status===404?'已到星历边界':'读取失败，请重试'
           return
@@ -179,9 +180,28 @@ export async function create(stars) {
       buttons.forEach(button=>button.disabled=false)
     }
   }
-  $('prevDay').onclick=()=>changeDay(-1)
-  $('nextDay').onclick=()=>changeDay(1)
-  $('initialTime').onclick=()=>changeDay(0)
+  $('prevDay').onclick=()=>changeTime(data.unix-86400)
+  $('nextDay').onclick=()=>changeTime(data.unix+86400)
+  $('initialTime').onclick=()=>changeTime(initial.unix)
+  const picker=$('epochPicker'), dateField=$('epochDate'), hourField=$('epochHour')
+  for(let h=0;h<24;h++) hourField.add(new Option(String(h).padStart(2,'0')+':00',h))
+  $('chooseTime').onclick=()=>{
+    const local=new Date((data.unix+zoneOffset())*1000)
+    $('epochTitle').textContent='观测时间 · '+(beijing?'北京时间':'UTC')
+    const boundaryHour=beijing?'08:00':'00:00'
+    $('epochRange').textContent='2026-01-01 '+boundaryHour+' 至 2028-01-01 '+boundaryHour
+    dateField.value=local.toISOString().slice(0,10)
+    hourField.value=local.getUTCHours()
+    picker.showModal()
+  }
+  $('cancelTime').onclick=()=>picker.close()
+  $('jumpTime').onclick=()=>{
+    if(!dateField.reportValidity()) return
+    // A date input's numeric value is midnight UTC, independent of the browser zone.
+    const unix=dateField.valueAsNumber/1000+Number(hourField.value)*3600-zoneOffset()
+    picker.close()
+    changeTime(unix)
+  }
   function fly(i) {
     if(animation) return
     if(i===target) return reset()

@@ -96,6 +96,28 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
                                arg=expected_time, timeout=5000)
         assert (page.inner_text("#separation") == original) == (days == 0)
         assert (page.inner_text("#moonLight") == illumination) == (days == 0)
+    def jump(day, hour):
+        page.click("#chooseTime")
+        page.fill("#epochDate", day)
+        page.select_option("#epochHour", str(hour))
+        page.click("#jumpTime")
+        page.wait_for_selector("#chooseTime:enabled", timeout=5000)
+
+    jump("2027-01-01", 3)
+    assert page.inner_text("#snapshotTime") == "2027-01-01 03:00 北京时间"
+    page.click("#snapshotTime")
+    assert page.inner_text("#snapshotTime") == "2026-12-31 19:00 UTC"
+    page.click("#chooseTime")
+    assert page.input_value("#epochDate") == "2026-12-31"
+    assert page.input_value("#epochHour") == "19"
+    page.click("#cancelTime")
+    jump("2028-01-01", 0)
+    assert page.inner_text("#snapshotTime") == "2028-01-01 00:00 UTC"
+    jump("2028-01-01", 1)
+    assert page.inner_text("#snapshotTime") == "2028-01-01 00:00 UTC"
+    assert "边界" in page.inner_text("#timeError")
+    page.click("#initialTime")
+    page.click("#snapshotTime")
     page.route("**/epoch/*", lambda route: route.fulfill(status=404))
     page.click("#prevDay")
     page.wait_for_selector("#timeError", timeout=3000)
@@ -161,6 +183,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.click("#snapshotTime")
     assert page.inner_text("#snapshotTime") == "2026-12-31 19:30 UTC"
     assert page.inner_text("#moonLight").endswith("50.0%")
+    page.click("#snapshotTime")
+    page.click("#chooseTime")
+    assert "08:00" in page.inner_text("#epochRange")
+    assert page.locator("#epochPicker").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.press("#epochDate", "Escape")
+    assert not page.is_visible("#epochPicker")
     assert not errors, errors
     browser.close()
     server.shutdown()
