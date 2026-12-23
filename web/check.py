@@ -67,6 +67,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.click("#mode")
     page.wait_for_selector("#marker", timeout=7000)
     snapshot = page.request.get(page.url + "snapshot.json").json()
+    def check_lunar_altitude(sample):
+        # Project the Moon-to-Earth vector onto the rotated prime meridian.
+        x, y, z, w = sample["moon"]
+        axis = (1-2*(y*y+z*z), 2*(x*y+w*z), 2*(x*z-w*y))
+        moon = sample["moon_earth"]
+        vertical = -sum(a*b for a, b in zip(axis, moon))
+        horizontal = math.sqrt(math.hypot(*moon)**2 - vertical**2)
+        altitude = math.degrees(math.atan2(vertical - 1737.402, horizontal))
+        assert page.inner_text("#earthAltitude") == f"{altitude:.2f}°"
+
+    check_lunar_altitude(snapshot)
     # Independent cosine rule using the three sides of the Sun-Earth-Moon triangle.
     earth_sun = snapshot["earth_sun"]
     moon_earth = snapshot["moon_earth"]
@@ -94,6 +105,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
         expected_time = (local + timedelta(days=days)).strftime("%Y-%m-%d %H:%M 北京时间")
         page.wait_for_function("t => document.querySelector('#snapshotTime').textContent === t",
                                arg=expected_time, timeout=5000)
+        check_lunar_altitude(page.request.get(epoch + str(stamp + days*86400)).json())
         assert (page.inner_text("#separation") == original) == (days == 0)
         assert (page.inner_text("#moonLight") == illumination) == (days == 0)
     def jump(day, hour):
@@ -194,6 +206,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     # Inject a different instant to exercise date rollover independently of the bundled snapshot.
     snapshot["unix"] = datetime(2026, 12, 31, 19, 30, tzinfo=timezone.utc).timestamp()
     # Orthogonal Moon-to-Earth and Moon-to-Sun vectors give a half-lit disk.
+    snapshot["moon"] = [0, 0, 0, 1]
     snapshot["moon_earth"] = [384400, 0, 0]
     snapshot["earth_sun"] = [-384400, -149600000, 0]
     page.route("**/snapshot.json", lambda route: route.fulfill(json=snapshot))
@@ -206,6 +219,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.click("#snapshotTime")
     assert page.inner_text("#snapshotTime") == "2026-12-31 19:30 UTC"
     assert page.inner_text("#moonLight").endswith("50.0%")
+    for site, altitude in [("0", "-90.00°"), ("90", "-0.26°"), ("-90", "-0.26°"), ("180", "90.00°")]:
+        page.select_option("#lunarSite", site)
+        assert page.inner_text("#earthAltitude") == altitude
+    assert page.locator("#lunarReading").bounding_box()["width"] < 390
     page.click("#snapshotTime")
     page.click("#chooseTime")
     assert "08:00" in page.inner_text("#epochRange")

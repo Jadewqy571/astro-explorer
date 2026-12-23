@@ -67,9 +67,21 @@ export async function create(stars) {
     return body
   })
 
+  // Equatorial sites in IAU_MOON, east-positive, 2 m above the mean sphere.
+  function updateLunarSite() {
+    const lon=T.MathUtils.degToRad(Number($('lunarSite').value))
+    const attitude=new T.Quaternion().fromArray(data.moon).normalize()
+    const up=V(Math.cos(lon),Math.sin(lon),0).applyQuaternion(attitude)
+    const toEarth=centers[1].clone().negate().addScaledVector(up,-(radii[1]+.002))
+    const altitude=T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(toEarth.normalize().dot(up),-1,1)))
+    $('earthAltitude').textContent=altitude.toFixed(2)+'°'
+  }
+  $('lunarSite').onchange=updateLunarSite
+
   function applyTime(sample) {
     data=sample
     centers[1].fromArray(data.moon_earth)
+    updateLunarSite()
     displayTime()
     $('separation').textContent = '地月 '+Math.round(centers[1].length()).toLocaleString()+' km'
     // Geocentric frame: the phase angle is measured at the Moon.

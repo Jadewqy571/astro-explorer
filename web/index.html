@@ -69,7 +69,8 @@ a{color:inherit}
 #marker:after{content:"";display:block;width:1px;height:21px;background:#8ee5ed99;margin:4px auto 0}
 #orbitInfo{position:fixed;top:100px;left:3%;pointer-events:none;text-shadow:0 1px 5px #000}
 #orbitInfo strong{display:block;font-size:26px;margin:6px 0}
-#diameters,#moonLight{margin-top:6px;font-size:12px;color:var(--a)}
+#lunarSite{pointer-events:auto;color:inherit;background:#152942;border:0;border-radius:5px;padding:4px;font:inherit}
+#diameters,#moonLight,#lunarReading{margin-top:6px;font-size:12px;color:var(--a)}
 #orbitInfo span{color:#c2d5ef}
 @media(max-width:960px){#mode{top:78px}.space #mode{top:24px}#orbitInfo{top:80px;font-size:12px}#orbitBar button{padding:9px}}
 </style>
@@ -84,7 +85,12 @@ a{color:inherit}
 <div id="orbit">
 <canvas id="space" aria-label="拖动环绕，滚轮调整距离"></canvas>
 <button id="marker"></button>
-<div id="orbitInfo"><small>地月系统　/　DE440s</small><strong></strong><span></span><div id="diameters"></div><div id="moonLight"></div></div>
+<div id="orbitInfo"><small>地月系统　/　DE440s</small><strong></strong><span></span><div id="diameters"></div><div id="moonLight"></div>
+<div id="lunarReading">月球赤道
+<select id="lunarSite" aria-label="月球赤道观测经度">
+<option value="0">0°</option><option value="90">东经 90°</option>
+<option value="-90">西经 90°</option><option value="180">180°</option>
+</select>　地球中心高度角 <span id="earthAltitude"></span></div></div>
 <div id="orbitBar" class="glass"><button id="earth">地球</button><button id="moon">月球</button><button id="home">重置视角</button><button id="near">＋</button><button id="far">−</button>
 <div id="playback"><button id="playTime" aria-pressed="false">▶ 播放</button>
 <select id="rate" aria-label="时间播放速度"><option value="1">1 小时/秒</option><option value="6">6 小时/秒</option><option value="24">1 天/秒</option></select></div></div>
