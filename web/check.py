@@ -76,6 +76,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
         horizontal = math.sqrt(math.hypot(*moon)**2 - vertical**2)
         altitude = math.degrees(math.atan2(vertical - 1737.402, horizontal))
         assert page.inner_text("#earthAltitude") == f"{altitude:.2f}°"
+        distance = math.hypot(vertical - 1737.402, horizontal)
+        radius = math.degrees(math.atan2(6371, math.sqrt(distance**2 - 6371**2)))
+        dip = math.degrees(math.atan2(math.sqrt(1737.402**2 - 1737.4**2), 1737.4))
+        assert page.inner_text("#earthLimbs") == (
+            f"上缘 {altitude+dip+radius:.2f}° · 下缘 {altitude+dip-radius:.2f}°"
+        )
 
     check_lunar_altitude(snapshot)
     # Independent cosine rule using the three sides of the Sun-Earth-Moon triangle.
@@ -222,6 +228,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     for site, altitude in [("0", "-90.00°"), ("90", "-0.26°"), ("-90", "-0.26°"), ("180", "90.00°")]:
         page.select_option("#lunarSite", site)
         assert page.inner_text("#earthAltitude") == altitude
+        expected = {"0": "完全遮挡", "180": "完整可见"}.get(site, "部分可见")
+        assert page.inner_text("#earthVisibility") == expected
+        if site in ("90", "-90"):
+            assert page.inner_text("#earthLimbs") == "上缘 0.78° · 下缘 -1.12°"
     assert page.locator("#lunarReading").bounding_box()["width"] < 390
     page.click("#snapshotTime")
     page.click("#chooseTime")

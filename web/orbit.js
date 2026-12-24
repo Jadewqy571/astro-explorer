@@ -68,13 +68,21 @@ export async function create(stars) {
   })
 
   // Equatorial sites in IAU_MOON, east-positive, 2 m above the mean sphere.
+  const observerRadius=radii[1]+.002
+  const horizonDip=T.MathUtils.radToDeg(Math.acos(radii[1]/observerRadius))
   function updateLunarSite() {
     const lon=T.MathUtils.degToRad(Number($('lunarSite').value))
     const attitude=new T.Quaternion().fromArray(data.moon).normalize()
     const up=V(Math.cos(lon),Math.sin(lon),0).applyQuaternion(attitude)
-    const toEarth=centers[1].clone().negate().addScaledVector(up,-(radii[1]+.002))
+    const toEarth=centers[1].clone().negate().addScaledVector(up,-observerRadius)
+    const angularRadius=T.MathUtils.radToDeg(Math.asin(radii[0]/toEarth.length()))
     const altitude=T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(toEarth.normalize().dot(up),-1,1)))
     $('earthAltitude').textContent=altitude.toFixed(2)+'°'
+    // Use unrounded limb clearances above the tangent to the lunar sphere.
+    const upper=altitude+horizonDip+angularRadius
+    const lower=altitude+horizonDip-angularRadius
+    $('earthVisibility').textContent=upper<=0?'完全遮挡':lower>=0?'完整可见':'部分可见'
+    $('earthLimbs').textContent='上缘 '+upper.toFixed(2)+'° · 下缘 '+lower.toFixed(2)+'°'
   }
   $('lunarSite').onchange=updateLunarSite
 
