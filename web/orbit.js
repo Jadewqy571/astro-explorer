@@ -1,3 +1,4 @@
+import {createFlight} from './flight.js'
 import * as T from './three.module.min.js'
 
 const $ = id => document.getElementById(id)
@@ -146,12 +147,24 @@ export async function create(stars) {
   const focus=V()
   const marker=$('marker')
   const direction=()=>V(Math.cos(lat)*Math.cos(lon),Math.cos(lat)*Math.sin(lon),Math.sin(lat))
+  const flight=createFlight(camera,canvas,centers,radii,draw)
+  $('flight').onclick=()=>{
+    if(flight.active) return flight.leave()
+    pause()
+    if(animation) reset()
+    drag=null
+    flight.enter()
+  }
   function draw() {
     if(!active) return
-    camera.position.copy(focus).addScaledVector(direction(),distance)
-    camera.lookAt(focus)
+    if(flight.active) flight.update()
+    else {
+      camera.position.copy(focus).addScaledVector(direction(),distance)
+      camera.lookAt(focus)
+    }
     sky.position.copy(camera.position)
     renderer.render(scene,camera)
+    if(flight.active) return
     const other=1-target
     const pos=centers[other].clone().project(camera)
     const ray=centers[other].clone().sub(camera.position).normalize()
@@ -252,7 +265,7 @@ export async function create(stars) {
   async function changeTime(unix) {
     pause()
     $('timeError').textContent=''
-    const buttons = [play, $('prevDay'), $('nextDay'), $('initialTime'), $('chooseTime')]
+    const buttons = [$('flight'), play, $('prevDay'), $('nextDay'), $('initialTime'), $('chooseTime')]
     buttons.forEach(button=>button.disabled=true)
     try {
       let sample=initial
@@ -331,9 +344,9 @@ export async function create(stars) {
     distance=T.MathUtils.clamp(distance*factor,radii[target]*1.08,150000)
     draw()
   }
-  canvas.onwheel=e=>zoom(Math.exp(T.MathUtils.clamp(e.deltaY,-180,180)*.0015))
+  canvas.onwheel=e=>flight.active ? flight.adjust(e.deltaY) : zoom(Math.exp(T.MathUtils.clamp(e.deltaY,-180,180)*.0015))
   canvas.onpointerdown=e=>{
-    if(animation || e.button || drag) return
+    if(flight.active || animation || e.button || drag) return
     canvas.setPointerCapture(e.pointerId)
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,lon,lat}
   }
@@ -371,6 +384,7 @@ export async function create(stars) {
   return enabled=>{
     active=enabled
     if(!enabled) {
+      flight.leave()
       pause()
       drag=null
       if(animation) reset()

@@ -7,6 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FILES = {
+    "/flight.js": (HERE / "flight.js", "text/javascript"),
     "/orbit.js": (HERE / "orbit.js", "text/javascript"),
     "/three.module.min.js": (HERE / "three.module.min.js", "text/javascript"),
     "/snapshot.json": (HERE / "snapshot.json", "application/json"),

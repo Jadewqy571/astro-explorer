@@ -180,6 +180,48 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     earth_view = diameters()
     assert abs(earth_view[0] - expected) < .00051
     assert .45 < earth_view[1] < .55
+    page.click("#flight")
+    page.wait_for_selector("#flightHud")
+    def ranges():
+        return [int(x.replace(",", "")) for x in re.findall(r"([0-9,]+) km", page.inner_text("#flightRange"))]
+    start = ranges()
+    page.keyboard.press("1")
+    page.keyboard.down("w")
+    page.wait_for_function("v => document.querySelector('#flightRange').textContent !== v",
+                           arg=page.inner_text("#flightRange"), timeout=3000)
+    page.keyboard.up("w")
+    assert ranges()[0] < start[0]
+    page.keyboard.press("2")
+    assert page.inner_text("#flightState") == "锁定月球"
+    page.keyboard.press("f")
+    assert page.inner_text("#flightState") == "自由飞行"
+    page.mouse.move(640, 360)
+    page.mouse.wheel(0, -100)
+    page.wait_for_function("document.querySelector('#speed').textContent.includes('2,500')", timeout=3000)
+    for _ in range(3):
+        page.mouse.wheel(0, -100)
+    page.wait_for_function("document.querySelector('#speed').textContent.includes('10,000')", timeout=3000)
+    page.keyboard.press("1")
+    page.keyboard.down("Shift")
+    page.keyboard.down("w")
+    page.wait_for_function("document.querySelector('#flightState').textContent.includes('安全高度')", timeout=5000)
+    page.keyboard.up("w")
+    page.keyboard.up("Shift")
+    assert ranges()[0] == 25
+    page.keyboard.press("2")
+    page.mouse.down()
+    page.mouse.move(690, 372)
+    page.mouse.up()
+    assert page.inner_text("#flightState") == "自由飞行"
+    page.keyboard.down("s")
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.pointerLockElement", timeout=3000)
+    stopped = ranges()
+    page.wait_for_timeout(150)
+    assert ranges() == stopped
+    page.keyboard.up("s")
+    page.click("#flight")
+    assert diameters() == earth_view
     page.click("#marker")
     page.wait_for_function("document.querySelector('strong').textContent.includes('Moon')", timeout=8000)
     assert page.inner_text("#moonLight") == illumination
