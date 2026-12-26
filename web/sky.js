@@ -2,7 +2,7 @@ const names = {"27919": "参宿四", "25273": "参宿五", "25865": "参宿三",
 const paths = [[[27919,25273,25865,24378,27298,26662,27919],[25865,26246,26662]],[[53905,53754,57828,59592,53905],[59592,62757,65173,67088]],[[90979,97338,101767,90979]],[[32263,37173,27919,32263]],[[32263,37173,37718,24549,21368,24378,32263]],[[744,3172,4417,6672,8867]]]
 const $ = selector => document.querySelector(selector)
 const sky = $('#sky'), ctx = sky.getContext('2d'), rad = Math.PI / 180
-const input = $('input'), results = $('#results')
+const input = $('form input'), results = $('#results')
 const groups = ['猎户座','北斗七星','夏季大三角','冬季大三角','冬季六边形','仙后座']
 let stars, byId, selected, ra, dec, fov, scale, group, frame, drag
 let points = [], visible = new Map()

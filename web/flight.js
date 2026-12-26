@@ -2,19 +2,47 @@ import * as T from './three.module.min.js'
 
 const $ = id => document.getElementById(id)
 const vec = () => new T.Vector3()
-const keys = new Set(['KeyW','KeyS','KeyA','KeyD','Space','ControlLeft','ControlRight','ShiftLeft','ShiftRight'])
-const speeds = [1,5,10,50,100,500,1000,2500,5000,10000]
+const keys = new Set(['KeyW','KeyS','KeyA','KeyD','Space','KeyQ','ShiftLeft','ShiftRight'])
+const factors = [.1,.25,.5,1,1.5,2,3,4]
 const margin = 25 // km, outside the camera near plane
 const limit = 1200000 // km from Earth
 
 export function createFlight(camera, canvas, centers, radii, draw) {
   const held = new Set()
   const pos = camera.position
-  let active=false, yaw, pitch, speed=6, frame, last, lock=-1, warning=''
+  let active=false, yaw, pitch, speed=3, frame, last, lock=-1, warning=''
   const captured = ()=>document.pointerLockElement===canvas
   const axis = (a,b)=>Number(held.has(a))-Number(held.has(b))
   const boost = ()=>held.has('ShiftLeft') || held.has('ShiftRight')
-  const rate = ()=>speeds[speed]*(boost()?5:1)
+  const velocity=vec(), baseFov=camera.fov
+  const pilot=$('pilot'), hud=$('flightHud')
+  const guides=[$('earthGuide'),$('moonGuide')]
+  let cruise=false, roll=0, fade, wheel=0, previousWheel=0
+  $('steady').checked=matchMedia('(prefers-reduced-motion: reduce)').matches
+  function hints() {
+    clearTimeout(fade)
+    $('instructions').classList.remove('dim')
+    fade=setTimeout(()=>$('instructions').classList.add('dim'),6500)
+  }
+  function guide(center,i) {
+    const node=guides[i], local=camera.worldToLocal(center.clone())
+    const ndc=center.clone().project(camera)
+    const edge=local.z>=0 || Math.abs(ndc.x)>.84 || Math.abs(ndc.y)>.72
+    let x=ndc.x*innerWidth/2, y=-ndc.y*innerHeight/2
+    const arrow=node.firstElementChild
+    arrow.hidden=!edge
+    if(edge) {
+      x=local.x
+      y=-local.y
+      if(Math.hypot(x,y)<.001) x=1
+      const k=Math.max(Math.abs(x)/Math.max(1,innerWidth/2-58),Math.abs(y)/Math.max(1,innerHeight/2-112))
+      x/=k
+      y/=k
+      arrow.style.transform='rotate('+(Math.atan2(y,x)+Math.PI/2)+'rad)'
+    } else y-=32
+    node.style.left=innerWidth/2+x+'px'
+    node.style.top=innerHeight/2+y+'px'
+  }
   const format = value=>Math.round(value).toLocaleString('en-US')
 
   function orient(direction) {
@@ -25,7 +53,13 @@ export function createFlight(camera, canvas, centers, radii, draw) {
     if(lock>=0) orient(centers[lock].clone().sub(pos))
     const c=Math.cos(pitch)
     camera.lookAt(vec().set(c*Math.cos(yaw),c*Math.sin(yaw),Math.sin(pitch)).add(pos))
-    $('speed').textContent=format(rate())+' km/s'
+    camera.rotateZ(roll)
+    camera.updateMatrixWorld()
+    centers.forEach(guide)
+    const actual=velocity.length()
+    $('speed').textContent=format(actual)+' km/s'
+    $('speedFill').style.transform='scaleX('+Math.log1p(actual)/Math.log1p(100000)+')'
+    $('multiplier').textContent=(cruise?'巡航':'自动调速')+' ×'+factors[speed]*(boost()?3:1)
     $('flightRange').textContent=centers.map((center,i)=>
       (i?'月球 ':'地球 ')+format(pos.distanceTo(center)-radii[i])+' km').join('　')
     $('flightState').textContent=warning || (lock>=0?['锁定地球','锁定月球'][lock]:'自由飞行')
@@ -33,6 +67,11 @@ export function createFlight(camera, canvas, centers, radii, draw) {
   }
   function stop() {
     held.clear()
+    cruise=false
+    velocity.setScalar(0)
+    roll=0
+    camera.fov=baseFov
+    camera.updateProjectionMatrix()
     cancelAnimationFrame(frame)
     frame=null
     if(active) draw()
@@ -40,6 +79,8 @@ export function createFlight(camera, canvas, centers, radii, draw) {
   function leave() {
     if(!active) return
     active=false
+    hud.classList.remove('quiet')
+    if(pilot.open) pilot.close()
     stop()
     if(captured()) document.exitPointerLock()
     $('orbit').classList.remove('flying')
@@ -52,6 +93,7 @@ export function createFlight(camera, canvas, centers, radii, draw) {
   }
   function enter() {
     active=true
+    hints()
     lock=-1
     warning=''
     orient(camera.getWorldDirection(vec()))
@@ -65,23 +107,37 @@ export function createFlight(camera, canvas, centers, radii, draw) {
     if(!dx && !dy) return
     lock=-1
     warning=''
-    yaw-=dx*.0025
-    pitch=T.MathUtils.clamp(pitch-dy*.0025,-Math.PI/2+.001,Math.PI/2-.001)
+    const sensitivity=Number($('sensitivity').value)*.000021
+    yaw-=dx*sensitivity
+    pitch=T.MathUtils.clamp(pitch-dy*sensitivity,-Math.PI/2+.001,Math.PI/2-.001)
     draw()
+  }
+  function schedule() {
+    if(frame || !active) return
+    last=performance.now()
+    frame=requestAnimationFrame(tick)
   }
   function tick(now) {
     frame=null
-    if(!active || !held.size) return
-    const dt=T.MathUtils.clamp((now-last)/1000,0,.05)
+    if(!active) return
+    const dt=T.MathUtils.clamp((now-last)/1000,0,.08)
     last=now
-    const up=Number(held.has('Space'))-Number(held.has('ControlLeft') || held.has('ControlRight'))
-    const move=camera.getWorldDirection(vec()).multiplyScalar(axis('KeyW','KeyS'))
-      .addScaledVector(vec().setFromMatrixColumn(camera.matrixWorld,0),axis('KeyD','KeyA'))
-      .addScaledVector(vec().setFromMatrixColumn(camera.matrixWorld,1),up)
-    if(move.lengthSq()) {
-      move.normalize()
+    const forward=cruise?1:axis('KeyW','KeyS')
+    const strafe=axis('KeyD','KeyA')
+    const desired=camera.getWorldDirection(vec()).multiplyScalar(forward)
+      .addScaledVector(vec().setFromMatrixColumn(camera.matrixWorld,0),strafe)
+      .addScaledVector(vec().setFromMatrixColumn(camera.matrixWorld,1),axis('Space','KeyQ'))
+    const moving=desired.lengthSq()>0
+    const clearance=Math.min(...centers.map((c,i)=>pos.distanceTo(c)-radii[i]-margin))
+    const rate=Math.min(100000,(70+Math.max(0,clearance)*.85)*factors[speed]*(boost()?3:1))
+    // Exponential response keeps acceleration consistent at different refresh rates.
+    velocity.lerp(desired.normalize().multiplyScalar(rate),1-Math.exp(-dt/(moving ? .14 : .045)))
+    velocity.clampLength(0,rate*1.12)
+    if(!moving && velocity.length()<.5) velocity.setScalar(0)
+    if(velocity.lengthSq()) {
+      const move=velocity.clone().normalize()
       warning=''
-      let step=rate()*dt
+      let step=velocity.length()*dt
       // Intersect the entire movement segment, including boosted low-FPS frames.
       for(const [i,center] of centers.entries()) {
         const offset=center.clone().sub(pos)
@@ -97,9 +153,18 @@ export function createFlight(camera, canvas, centers, radii, draw) {
         pos.setLength(limit)
         warning='已到探索边界 · 按 1 对准地球'
       }
-      draw()
+      if(warning) return stop()
     }
-    frame=requestAnimationFrame(tick)
+    const motion=$('steady').checked?0:Math.min(1,velocity.length()/30000)
+    const blend=1-Math.exp(-dt*8)
+    camera.fov+=(baseFov+4*motion-camera.fov)*blend
+    roll+=(-strafe*motion*.04-roll)*blend
+    if(!moving && !velocity.lengthSq() && Math.abs(camera.fov-baseFov)<.01 && Math.abs(roll)<.0001) {
+      camera.fov=baseFov
+      roll=0
+    } else frame=requestAnimationFrame(tick)
+    camera.updateProjectionMatrix()
+    draw()
   }
   function aim(i) {
     lock=i
@@ -107,21 +172,46 @@ export function createFlight(camera, canvas, centers, radii, draw) {
     draw()
   }
   window.addEventListener('keydown',e=>{
-    if(!active || e.metaKey || e.altKey) return
+    if(!active || pilot.open || e.metaKey || e.altKey || e.ctrlKey) return
+    if(e.repeat) {
+      if(keys.has(e.code) || e.code==='Tab') e.preventDefault()
+      return
+    }
+    hints()
+    if(e.code==='Tab') {
+      hud.classList.remove('quiet')
+      e.preventDefault()
+      stop()
+      if(captured()) document.exitPointerLock()
+      pilot.showModal()
+      return
+    }
+    if(e.code==='KeyH') return hud.classList.toggle('quiet')
+    if(e.code==='KeyX') {
+      hud.classList.remove('quiet')
+      warning='已刹车'
+      return stop()
+    }
+    if(e.code==='KeyC') {
+      cruise=!cruise
+      warning=''
+      schedule()
+      draw()
+      return
+    }
     if(e.code==='Escape') {
+      hud.classList.remove('quiet')
       stop()
       if(captured()) document.exitPointerLock()
       return
     }
     if(keys.has(e.code)) {
       e.preventDefault()
+      if(e.code==='KeyS') cruise=false
       held.add(e.code)
-      if(!frame) {
-        last=performance.now()
-        frame=requestAnimationFrame(tick)
-      }
-      if(!e.repeat) draw()
-    } else if(!e.repeat && e.code==='KeyF') {
+      schedule()
+      draw()
+    } else if(e.code==='KeyF') {
       const forward=camera.getWorldDirection(vec())
       const score=centers.map(c=>c.clone().sub(pos).normalize().dot(forward))
       aim(lock>=0?-1:Number(score[1]>score[0]))
@@ -129,19 +219,35 @@ export function createFlight(camera, canvas, centers, radii, draw) {
   })
   window.addEventListener('keyup',e=>{
     if(active && held.delete(e.code)) {
-      if(!held.size) stop()
-      else draw()
+      schedule()
+      draw()
     }
   })
+  function resume(i) {
+    pilot.close()
+    if(i!==undefined) aim(i)
+    capture()
+    hints()
+  }
+  $('resume').onclick=()=>resume()
+  $('aimEarth').onclick=()=>resume(0)
+  $('aimMoon').onclick=()=>resume(1)
   window.addEventListener('blur',stop)
   document.addEventListener('visibilitychange',()=>{if(document.hidden) stop()})
-  document.addEventListener('pointerlockchange',()=>{if(active) captured()?draw():stop()})
+  document.addEventListener('pointerlockchange',()=>{if(active) { hud.classList.remove('quiet'); captured()?draw():stop() }})
   canvas.addEventListener('mousemove',e=>{
     if(active && (captured() || (e.buttons&1))) turn(e.movementX,e.movementY)
   })
   canvas.addEventListener('click',()=>{if(active && !captured()) capture()})
   function adjust(delta) {
-    speed=T.MathUtils.clamp(speed-Math.sign(delta),0,speeds.length-1)
+    const now=performance.now()
+    if(now-previousWheel>200 || wheel*delta<0) wheel=0
+    previousWheel=now
+    wheel+=delta
+    if(Math.abs(wheel)<35) return
+    speed=T.MathUtils.clamp(speed-Math.sign(wheel),0,factors.length-1)
+    wheel=0
+    hints()
     draw()
   }
   return {get active(){return active}, enter, leave, update, adjust}

@@ -82,6 +82,22 @@ a{color:inherit}
 #flightState{color:var(--a)}
 #instructions{position:absolute;right:4%;bottom:36px;text-align:right;color:#c7dcee;line-height:1.9}
 @media(max-width:820px){#instructions{bottom:16px;font-size:12px}#telemetry{bottom:98px}#flight{top:78px;left:auto;right:3%;transform:none}}
+
+#flightHud.quiet,#orbit.flying #flightHud.quiet,body:has(.quiet#flightHud) :is(header,#flight,#mode){display:none}
+#speedBar{height:3px;background:#b5dfff30;margin:4px 0 9px}
+#speedFill{background:var(--a);height:100%;transform-origin:left}
+#multiplier{font-size:13px;color:#a9c6df;margin-left:12px}
+#instructions{transition:opacity .5s}
+#instructions.dim{opacity:.25}
+.beacon{position:absolute;transform:translate(-50%,-50%);color:#b1ecff;background:#07182ca8;border:1px solid #9aeaff40;border-radius:18px;padding:4px 10px;font-size:12px;white-space:nowrap}
+.beacon i:not([hidden]){display:inline-block;margin-right:5px;font-style:normal}
+#pilot{color:#e7f6ff;width:min(360px,92vw);padding:24px}
+#pilot::backdrop{background:#02091488}
+#pilot label{display:block;margin:16px 0}
+#pilot input{accent-color:var(--a);padding:0}
+#pilot input[type=checkbox]{width:auto}
+#pilot button{background:#183754;margin:6px 0}
+#pilot #resume{background:var(--a);color:#062232;width:100%}
 </style>
 <canvas id="sky" aria-label="拖动星图，点击查看恒星"></canvas>
 <aside class="glass" hidden>
@@ -96,9 +112,23 @@ a{color:inherit}
 <button class="glass" id="flight">自由飞行 ↗</button>
 <div id="flightHud">
 <div id="reticle">＋</div>
-<div id="telemetry"><div id="flightState"></div><div id="speed"></div>距表面　<span id="flightRange"></span></div>
-<div id="instructions"><div id="mouseHelp"></div>WASD 移动 · 空格 / Ctrl 升降 · Shift 加速 · 滚轮调速<br>1 地球 · 2 月球 · F 锁定或解除 · 星历暂停</div>
+<div class="beacon" id="earthGuide"><i>↑</i>1 地球</div>
+<div class="beacon" id="moonGuide"><i>↑</i>2 月球</div>
+<div id="telemetry"><div id="flightState"></div>
+<span id="speed"></span><span id="multiplier"></span>
+<div id="speedBar"><div id="speedFill"></div></div>
+距表面　<span id="flightRange"></span></div>
+<div id="instructions"><div id="mouseHelp"></div>WASD 移动 · 空格 / Q 升降 · Shift 加速 · 滚轮调速<br>1 地球 · 2 月球 · C 巡航 · X 刹车 · Tab 设置 · H 隐藏</div>
 </div>
+<dialog id="pilot" class="glass">
+<small>自由飞行　/　星历暂停</small>
+<h2>导航与操控</h2>
+<button id="aimEarth">1　对准地球</button> <button id="aimMoon">2　对准月球</button>
+<label>鼠标灵敏度 <input type="range" id="sensitivity" min="25" max="200" value="100" step="5"></label>
+<label><input type="checkbox" id="steady"> 稳定镜头 · 关闭视野变化和倾斜</label>
+<p>F 锁定或解锁 · C 保持前进 · X 立即停下</p>
+<button id="resume">继续飞行</button>
+</dialog>
 <button id="marker"></button>
 <div id="orbitInfo"><small>地月系统　/　DE440s</small><strong></strong><span></span><div id="diameters"></div><div id="moonLight"></div>
 <div id="lunarReading">月球赤道
