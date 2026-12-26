@@ -98,6 +98,28 @@ a{color:inherit}
 #pilot input[type=checkbox]{width:auto}
 #pilot button{background:#183754;margin:6px 0}
 #pilot #resume{background:var(--a);color:#062232;width:100%}
+#destinations{position:fixed;right:3%;top:104px;width:186px;padding:8px;max-height:calc(100vh - 235px);overflow:auto}
+#destinations summary{padding:7px 10px;cursor:pointer;color:var(--a);font-size:13px;letter-spacing:1px}
+#destinations button{display:flex;width:100%;align-items:center;gap:8px;padding:10px 8px;font-size:13px}
+#destinations i{width:19px;height:19px;border-radius:50%;overflow:hidden;position:relative}
+#destinations i img{display:block;width:100%;height:100%;object-fit:cover}
+#destinations i:after{content:'';position:absolute;inset:0;border-radius:50%;box-shadow:inset -5px -2px 6px #050a15aa}
+#destinations small{margin-left:auto;color:#aac1d8;letter-spacing:0;font-size:11px;font-variant-numeric:tabular-nums}
+#destinations button.active small{color:var(--a)}
+#visit-sun i{box-shadow:0 0 9px #ffab4faa}
+#orbit.flying #destinations,#orbit.flying #credits{display:none}
+#solarDetail{font-size:12px;margin-top:8px;color:#a8bdd4}
+#credits{position:fixed;bottom:12px;left:3%;font-size:11px;color:#8da3bd}
+#pilotDestinations{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#pilotDestinations button{margin:0;text-align:left}
+#pilotDestinations small{display:block;margin-top:4px;color:#bcd2e6;letter-spacing:0}
+@media(max-width:1150px){
+  #credits{display:none}
+  #orbit #destinations{top:78px;left:3%;right:auto;padding:4px}
+  #orbit #destinations:not([open]){width:auto}
+  #orbit #orbitInfo{top:126px}
+  #orbit #destinations[open]{z-index:3;max-height:calc(100vh - 96px)}
+}
 </style>
 <canvas id="sky" aria-label="拖动星图，点击查看恒星"></canvas>
 <aside class="glass" hidden>
@@ -118,19 +140,20 @@ a{color:inherit}
 <span id="speed"></span><span id="multiplier"></span>
 <div id="speedBar"><div id="speedFill"></div></div>
 距表面　<span id="flightRange"></span></div>
-<div id="instructions"><div id="mouseHelp"></div>WASD 移动 · 空格 / Q 升降 · Shift 加速 · 滚轮调速<br>1 地球 · 2 月球 · C 巡航 · X 刹车 · Tab 设置 · H 隐藏</div>
+<div id="instructions"><div id="mouseHelp"></div>WASD 移动 · 空格 / Q 升降 · Shift 加速 · 滚轮调速<br>1–6 对准 · C 巡航 · X 刹车 · R 就近环绕 · Tab 目的地 · H 隐藏</div>
 </div>
 <dialog id="pilot" class="glass">
 <small>自由飞行　/　星历暂停</small>
 <h2>导航与操控</h2>
-<button id="aimEarth">1　对准地球</button> <button id="aimMoon">2　对准月球</button>
+<div id="pilotDestinations"></div>
+<button id="orbitHere" hidden></button>
 <label>鼠标灵敏度 <input type="range" id="sensitivity" min="25" max="200" value="100" step="5"></label>
 <label><input type="checkbox" id="steady"> 稳定镜头 · 关闭视野变化和倾斜</label>
-<p>F 锁定或解锁 · C 保持前进 · X 立即停下</p>
+<p>选择目标后按 C 巡航 · F 解锁 · X 刹车</p>
 <button id="resume">继续飞行</button>
 </dialog>
 <button id="marker"></button>
-<div id="orbitInfo"><small>地月系统　/　DE440s</small><strong></strong><span></span><div id="diameters"></div><div id="moonLight"></div>
+<div id="orbitInfo"><small id="orbitLabel">内太阳系　/　DE440s</small><strong></strong><span></span><div id="diameters"></div><div id="moonLight"></div><div id="solarDetail" hidden></div>
 <div id="lunarReading">月球赤道
 <select id="lunarSite" aria-label="月球赤道观测经度">
 <option value="0">0°</option><option value="90">东经 90°</option>
@@ -139,6 +162,8 @@ a{color:inherit}
 <div>地球中心　高度角 <span id="earthAltitude"></span> · 方位角 <span id="earthAzimuth"></span></div>
 <div title="相对月球平均球面的地平线，不计局部地形">地球 <span id="earthVisibility"></span>　<span id="earthLimbs"></span></div>
 </div></div>
+<details id="destinations" class="glass"><summary>快速抵达</summary></details>
+<a id="credits" href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">贴图 Solar System Scope · CC BY 4.0</a>
 <div id="orbitBar" class="glass"><button id="earth">地球</button><button id="moon">月球</button><button id="home">重置视角</button><button id="near">＋</button><button id="far">−</button>
 <div id="playback"><button id="playTime" aria-pressed="false">▶ 播放</button>
 <select id="rate" aria-label="时间播放速度"><option value="1">1 小时/秒</option><option value="6">6 小时/秒</option><option value="24">1 天/秒</option></select></div></div>

@@ -1,13 +1,17 @@
+import {bodies as catalog, SUN} from './inner.js'
 import * as T from './three.module.min.js'
 
 const $ = id => document.getElementById(id)
 const vec = () => new T.Vector3()
 const keys = new Set(['KeyW','KeyS','KeyA','KeyD','Space','KeyQ','ShiftLeft','ShiftRight'])
 const factors = [.1,.25,.5,1,1.5,2,3,4]
-const margin = 25 // km, outside the camera near plane
-const limit = 1200000 // km from Earth
+const limit = 500000000 // km from Earth
+const maxRate = 30000000 // time-compressed virtual flight, km/s
 
-export function createFlight(camera, canvas, centers, radii, draw) {
+export function createFlight(camera, canvas, centers, radii, draw, orbitHere) {
+  const safeRadius=radii.map((r,i)=>r+(i===SUN?10000:25))
+  const nearby=()=>centers.findIndex((c,i)=>pos.distanceTo(c)<=radii[i]*5)
+  const arrivalText=i=>'已抵达'+catalog[i].name+' · R 环绕 · W 靠近'
   const held = new Set()
   const pos = camera.position
   let active=false, yaw, pitch, speed=3, frame, last, lock=-1, warning=''
@@ -16,7 +20,27 @@ export function createFlight(camera, canvas, centers, radii, draw) {
   const boost = ()=>held.has('ShiftLeft') || held.has('ShiftRight')
   const velocity=vec(), baseFov=camera.fov
   const pilot=$('pilot'), hud=$('flightHud')
-  const guides=[$('earthGuide'),$('moonGuide')]
+  const guides=catalog.map(({id,name},i)=>{
+    const node=$(id+'Guide') || document.createElement('div')
+    if(!node.id) {
+      node.id=id+'Guide'
+      node.className='beacon'
+      const arrow=document.createElement('i')
+      arrow.textContent='↑'
+      node.append(arrow,(i+1)+' '+name)
+      hud.append(node)
+    }
+    return node
+  })
+  const targets=catalog.map(({id,name},i)=>{
+    const button=document.createElement('button')
+    button.id='aim'+id[0].toUpperCase()+id.slice(1)
+    const range=document.createElement('small')
+    button.append((i+1)+'　'+name,range)
+    button.onclick=()=>resume(i)
+    $('pilotDestinations').append(button)
+    return range
+  })
   let cruise=false, roll=0, fade, wheel=0, previousWheel=0
   $('steady').checked=matchMedia('(prefers-reduced-motion: reduce)').matches
   function hints() {
@@ -55,14 +79,20 @@ export function createFlight(camera, canvas, centers, radii, draw) {
     camera.lookAt(vec().set(c*Math.cos(yaw),c*Math.sin(yaw),Math.sin(pitch)).add(pos))
     camera.rotateZ(roll)
     camera.updateMatrixWorld()
-    centers.forEach(guide)
+    const distances=centers.map((c,i)=>pos.distanceTo(c)-radii[i])
+    const nearest=distances.indexOf(Math.min(...distances))
+    const focus=lock>=0?lock:nearest
+    const shown=focus<2 && nearest<2 ? [0,1] : [...new Set([focus,nearest])]
+    guides.forEach((node,i)=>{
+      node.hidden=!shown.includes(i)
+      if(!node.hidden) guide(centers[i],i)
+    })
     const actual=velocity.length()
     $('speed').textContent=format(actual)+' km/s'
-    $('speedFill').style.transform='scaleX('+Math.log1p(actual)/Math.log1p(100000)+')'
+    $('speedFill').style.transform='scaleX('+Math.log1p(actual)/Math.log1p(maxRate)+')'
     $('multiplier').textContent=(cruise?'巡航':'自动调速')+' ×'+factors[speed]*(boost()?3:1)
-    $('flightRange').textContent=centers.map((center,i)=>
-      (i?'月球 ':'地球 ')+format(pos.distanceTo(center)-radii[i])+' km').join('　')
-    $('flightState').textContent=warning || (lock>=0?['锁定地球','锁定月球'][lock]:'自由飞行')
+    $('flightRange').textContent=shown.map(i=>catalog[i].name+' '+format(distances[i])+' km').join('　')
+    $('flightState').textContent=warning || (lock>=0?'锁定'+catalog[lock].name:'自由飞行')
     $('mouseHelp').textContent=captured()?'鼠标转向 · Esc 释放':'点击星空接管鼠标 · 也可按住左键拖动'
   }
   function stop() {
@@ -128,11 +158,20 @@ export function createFlight(camera, canvas, centers, radii, draw) {
       .addScaledVector(vec().setFromMatrixColumn(camera.matrixWorld,0),strafe)
       .addScaledVector(vec().setFromMatrixColumn(camera.matrixWorld,1),axis('Space','KeyQ'))
     const moving=desired.lengthSq()>0
-    const clearance=Math.min(...centers.map((c,i)=>pos.distanceTo(c)-radii[i]-margin))
-    const rate=Math.min(100000,(70+Math.max(0,clearance)*.85)*factors[speed]*(boost()?3:1))
+    const clearance=Math.min(...centers.map((c,i)=>pos.distanceTo(c)-safeRadius[i]))
+    // Keep the original response near Earth and the Moon. Beyond this region,
+    // allow much faster transit but reduce speed again on approach.
+    const approach=cruise && lock>=2 ? 3.6*radii[lock] : 0
+    const remaining=approach ? pos.distanceTo(centers[lock])-approach : Infinity
+    if(remaining<=0) {
+      warning=arrivalText(lock)
+      return stop()
+    }
+    const gap=Math.max(0,Math.min(clearance,remaining))
+    const rate=Math.min(maxRate,(70+gap*.85+Math.max(0,gap-500000)*.95)*factors[speed]*(boost()?3:1))
     // Exponential response keeps acceleration consistent at different refresh rates.
     velocity.lerp(desired.normalize().multiplyScalar(rate),1-Math.exp(-dt/(moving ? .14 : .045)))
-    velocity.clampLength(0,rate*1.12)
+    velocity.clampLength(0,Math.min(rate*1.12,maxRate))
     if(!moving && velocity.length()<.5) velocity.setScalar(0)
     if(velocity.lengthSq()) {
       const move=velocity.clone().normalize()
@@ -142,10 +181,12 @@ export function createFlight(camera, canvas, centers, radii, draw) {
       for(const [i,center] of centers.entries()) {
         const offset=center.clone().sub(pos)
         const along=offset.dot(move)
-        const disc=(radii[i]+margin)**2-offset.cross(move).lengthSq()
+        const arrival=approach && i===lock
+        const radius=arrival?approach:safeRadius[i]
+        const disc=radius**2-offset.cross(move).lengthSq()
         if(along>0 && disc>=0 && along-Math.sqrt(disc)<=step) {
           step=Math.max(0,along-Math.sqrt(disc))
-          warning='已到安全高度 · 后退或转向'
+          warning=arrival?arrivalText(i):'已到安全高度 · 后退或转向'
         }
       }
       pos.addScaledVector(move,step)
@@ -183,10 +224,25 @@ export function createFlight(camera, canvas, centers, radii, draw) {
       e.preventDefault()
       stop()
       if(captured()) document.exitPointerLock()
+      targets.forEach((range,i)=>{
+        range.textContent=format(pos.distanceTo(centers[i])-radii[i])+' km'
+      })
+      const local=nearby()
+      $('orbitHere').hidden=local<0
+      if(local>=0) {
+        $('orbitHere').textContent='R　环绕'+catalog[local].name
+        $('orbitHere').onclick=()=>orbitHere(local)
+      }
       pilot.showModal()
       return
     }
     if(e.code==='KeyH') return hud.classList.toggle('quiet')
+    if(e.code==='KeyR') {
+      const local=nearby()
+      if(local>=0) return orbitHere(local)
+      warning='距离太远 · 先对准天体并按 C 巡航'
+      return draw()
+    }
     if(e.code==='KeyX') {
       hud.classList.remove('quiet')
       warning='已刹车'
@@ -214,8 +270,8 @@ export function createFlight(camera, canvas, centers, radii, draw) {
     } else if(e.code==='KeyF') {
       const forward=camera.getWorldDirection(vec())
       const score=centers.map(c=>c.clone().sub(pos).normalize().dot(forward))
-      aim(lock>=0?-1:Number(score[1]>score[0]))
-    } else if(e.code==='Digit1' || e.code==='Digit2') aim(Number(e.code==='Digit2'))
+      aim(lock>=0?-1:score.indexOf(Math.max(...score)))
+    } else if(/^Digit[1-6]$/.test(e.code)) aim(Number(e.code.slice(-1))-1)
   })
   window.addEventListener('keyup',e=>{
     if(active && held.delete(e.code)) {
@@ -230,8 +286,6 @@ export function createFlight(camera, canvas, centers, radii, draw) {
     hints()
   }
   $('resume').onclick=()=>resume()
-  $('aimEarth').onclick=()=>resume(0)
-  $('aimMoon').onclick=()=>resume(1)
   window.addEventListener('blur',stop)
   document.addEventListener('visibilitychange',()=>{if(document.hidden) stop()})
   document.addEventListener('pointerlockchange',()=>{if(active) { hud.classList.remove('quiet'); captured()?draw():stop() }})

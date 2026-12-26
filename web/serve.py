@@ -7,11 +7,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FILES = {
+    "/inner.js": (HERE / "inner.js", "text/javascript"),
+    "/inner.json": (HERE.parent / "data/inner.json", "application/json"),
     "/flight.js": (HERE / "flight.js", "text/javascript"),
     "/orbit.js": (HERE / "orbit.js", "text/javascript"),
     "/three.module.min.js": (HERE / "three.module.min.js", "text/javascript"),
     "/snapshot.json": (HERE / "snapshot.json", "application/json"),
-    "/earth.jpg": (HERE.parent / "data/earth.jpg", "image/jpeg"),
+    **{f"/textures/2k_{name}.jpg": (HERE / f"textures/2k_{name}.jpg", "image/jpeg")
+       for name in ("mercury", "venus_atmosphere", "mars", "sun", "earth_daymap")},
     "/moon.jpg": (HERE.parent / "data/moon.jpg", "image/jpeg"),
     "/": (HERE / "index.html", "text/html; charset=utf-8"),
     "/sky.js": (HERE / "sky.js", "text/javascript; charset=utf-8"),

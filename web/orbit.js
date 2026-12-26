@@ -1,3 +1,4 @@
+import {bodies as catalog, SUN, PLANETS, planetAt, corona} from './inner.js'
 import {createFlight} from './flight.js'
 import * as T from './three.module.min.js'
 
@@ -5,15 +6,19 @@ const $ = id => document.getElementById(id)
 const V = (...xyz) => new T.Vector3(...xyz)
 const north = V(0,0,1)
 const canvas = $('space')
-const radii = [6371,1737.4]
-const names = ['地球','月球']
-const titles = ['地球　Earth','月球　Moon']
+const radii = catalog.map(b=>b.radius)
+const names = catalog.map(b=>b.name)
+const titles = catalog.map(b=>b.name+'　'+b.id[0].toUpperCase()+b.id.slice(1))
 
 export async function create(stars) {
-  const initial = await (await fetch('/snapshot.json')).json()
+  const [initial,cache] = await Promise.all(['/snapshot.json','/inner.json'].map(async url=>{
+    const response=await fetch(url)
+    if(!response.ok) throw new Error('Missing '+url)
+    return response.json()
+  }))
   let data = initial
-  const centers = [V(), V()]
-  const sunlight = [V(), V()]
+  const centers = catalog.map(()=>V())
+  const sunlight = catalog.map(()=>V())
   // The scene stays at one instant regardless of the displayed time zone.
   const clock = $('snapshotTime')
   let beijing = false
@@ -27,39 +32,43 @@ export async function create(stars) {
     displayTime()
   }
   const scene = new T.Scene()
-  const camera = new T.PerspectiveCamera(50,1,10,3000000)
+  const camera = new T.PerspectiveCamera(50,1,10,2000000000)
   camera.up.copy(north)
   const renderer = new T.WebGLRenderer({canvas,alpha:true,antialias:true})
   renderer.setPixelRatio(Math.min(1.5,devicePixelRatio))
   const loader = new T.TextureLoader()
-  const maps = await Promise.all(['earth','moon'].map(key=>
-    loader.loadAsync('/'+key+'.jpg').catch(()=>null)))
+  const maps = catalog.map(b=>b.texture?'/textures/2k_'+b.texture+'.jpg':'/moon.jpg')
   const bodies = radii.map((radius,i)=>{
-    const map = maps[i]
     const shader = new T.ShaderMaterial({
-      uniforms:{surface:{value:map},sun:{value:sunlight[i]}},
+      uniforms:{surface:{value:null},ready:{value:false},sun:{value:sunlight[i]}},
       vertexShader:`
         varying vec2 st;
-        varying vec3 n,p;
+        varying vec3 n,p,eyeNormal;
         void main(){
           st=uv;
           n=mat3(modelMatrix)*normal;
-          vec4 pos=modelMatrix*vec4(position,1.);
+          // Three.js subtracts the camera translation in double precision on the CPU.
+          vec4 pos=modelViewMatrix*vec4(position,1.);
+          eyeNormal=normalMatrix*normal;
           p=pos.xyz;
-          gl_Position=projectionMatrix*viewMatrix*pos;
+          gl_Position=projectionMatrix*pos;
         }`,
       fragmentShader:`
         uniform sampler2D surface;
+        uniform bool ready;
         uniform vec3 sun;
         varying vec2 st;
-        varying vec3 n,p;
+        varying vec3 n,p,eyeNormal;
         void main(){
           vec3 N=normalize(n);
           float day=max(0.,dot(N,sun));
-          vec3 albedo=${map?'texture2D(surface,st).rgb':i?'vec3(.56)':'vec3(.08,.35,.72)'};
-          vec3 rgb=albedo*(.115+1.12*sqrt(day));
-          float edge=1.-clamp(dot(N,normalize(cameraPosition-p)),0.,1.);
-          ${i?'':'rgb+=vec3(.22,.59,.99)*pow(edge,3.)*(.36+day);'}
+          vec3 albedo=ready?texture2D(surface,st).rgb:vec3(.52);
+          float edge=1.-clamp(dot(normalize(eyeNormal),normalize(-p)),0.,1.);
+          vec3 rgb=albedo*(.105+1.11*sqrt(day));
+          ${i===0?'rgb+=vec3(.22,.59,.99)*pow(edge,3.)*(.36+day);':''}
+          ${i===2?'rgb+=vec3(.8,.34,.15)*pow(edge,5.)*(.09+day*.5);':''}
+          ${i===3?'rgb+=vec3(.9,.65,.38)*pow(edge,3.)*(.15+day*.5);':''}
+          ${i===SUN?'rgb=(albedo*1.14+vec3(.16,.065,.02))*(1.-.34*edge);':''}
           gl_FragColor=vec4(rgb,1.);
         }`
     })
@@ -67,6 +76,23 @@ export async function create(stars) {
     scene.add(body)
     return body
   })
+
+  const halo=corona()
+  scene.add(halo)
+  const requested=new Set()
+  function loadSurface(i) {
+    if(requested.has(i)) return
+    requested.add(i)
+    loader.load(maps[i],texture=>{
+      texture.wrapS=T.RepeatWrapping
+      const uniforms=bodies[i].material.uniforms
+      uniforms.surface.value=texture
+      uniforms.ready.value=true
+      // Reuse the loaded image rather than fetching the 2K map again for the menu.
+      destinations[i].button.querySelector('i').append(texture.image)
+      draw()
+    },undefined,()=>{ maps[i]=null; draw() })
+  }
 
   // Equatorial sites in IAU_MOON, east-positive, 2 m above the mean sphere.
   const observerRadius=radii[1]+.002
@@ -100,20 +126,27 @@ export async function create(stars) {
     centers[1].fromArray(data.moon_earth)
     updateLunarSite()
     displayTime()
-    $('separation').textContent = '地月 '+Math.round(centers[1].length()).toLocaleString()+' km'
+
     // Geocentric frame: the phase angle is measured at the Moon.
     const sun = V(...data.earth_sun).negate()
+    centers[SUN].copy(sun)
+    halo.position.copy(sun)
+    for(const i of PLANETS) {
+      const state=planetAt(cache,catalog[i].id,data.unix)
+      centers[i].copy(state.position).add(sun)
+      bodies[i].quaternion.copy(state.attitude)
+    }
     centers.forEach((center,i)=>sunlight[i].copy(sun).sub(center).normalize())
     const moonToEarth = centers[1].clone().negate().normalize()
     const cosPhase = T.MathUtils.clamp(sunlight[1].dot(moonToEarth),-1,1)
     $('moonLight').textContent = '地心所见　月盘照亮 '+((1+cosPhase)*50).toFixed(1)+'%'
     bodies.forEach((body,i)=>{
-      body.quaternion.identity()
+      if(!PLANETS.includes(i)) body.quaternion.identity()
       body.position.copy(centers[i])
       // SphereGeometry: equator at u=.5 faces +X, east is -Z.
       const days = data.unix/86400-10957.5
-      if(i) body.quaternion.fromArray(data.moon)
-      else body.rotateZ(2*Math.PI*(.779057273264+1.0027378119113546*days))
+      if(i===1) body.quaternion.fromArray(data.moon)
+      if(i===0) body.rotateZ(2*Math.PI*(.779057273264+1.0027378119113546*days))
       body.rotateX(Math.PI/2)
     })
   }
@@ -123,7 +156,7 @@ export async function create(stars) {
   const xyz=[], brightness=[]
   for(const star of stars) {
     if(star.mag>7) continue
-    xyz.push(...star.vec.map(x=>x*1800000))
+    xyz.push(...star.vec.map(x=>x*1700000000))
     brightness.push(Math.max(.13,Math.min(1,(7.5-star.mag)/6)))
   }
   geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3))
@@ -147,7 +180,34 @@ export async function create(stars) {
   const focus=V()
   const marker=$('marker')
   const direction=()=>V(Math.cos(lat)*Math.cos(lon),Math.cos(lat)*Math.sin(lon),Math.sin(lat))
-  const flight=createFlight(camera,canvas,centers,radii,draw)
+  const compact=matchMedia('(max-width: 1150px)')
+  const menu=$('destinations')
+  const destinations=catalog.map(({id,name},i)=>{
+    const button=document.createElement('button')
+    button.id='visit-'+id
+    const icon=document.createElement('i')
+    const label=document.createElement('span')
+    const range=document.createElement('small')
+    icon.style.backgroundColor=['#579ed9','#acaeaf','#ed8656','#f6c475','#b8a592','#ffab38'][i]
+    label.textContent=name
+    button.append(icon,label,range)
+    button.onclick=()=>{ if(compact.matches) menu.open=false; fly(i) }
+    menu.append(button)
+    return {button,range}
+  })
+  menu.open=!compact.matches
+  compact.addEventListener('change',()=>{ menu.open=!compact.matches })
+  function orbitHere(i) {
+    // Preserve the direction of arrival, including the visible hemisphere.
+    const offset=camera.position.clone().sub(centers[i])
+    target=i
+    focus.copy(centers[i])
+    lon=Math.atan2(offset.y,offset.x)
+    lat=Math.atan2(offset.z,Math.hypot(offset.x,offset.y))
+    distance=Math.max(offset.length(),radii[i]*1.08)
+    flight.leave()
+  }
+  const flight=createFlight(camera,canvas,centers,radii,draw,orbitHere)
   $('flight').onclick=()=>{
     if(flight.active) return flight.leave()
     pause()
@@ -162,14 +222,33 @@ export async function create(stars) {
       camera.position.copy(focus).addScaledVector(direction(),distance)
       camera.lookAt(focus)
     }
+    // Use a distance-dependent near plane for the very large depth range.
+    let nearest=Infinity
+    centers.forEach((center,i)=>{
+      const d=center.distanceTo(camera.position)
+      nearest=Math.min(nearest,d-radii[i])
+      if(d<radii[i]*1500 || i===SUN) loadSurface(i)
+    })
+    camera.near=Math.max(10,nearest*.08)
+    camera.updateProjectionMatrix()
     sky.position.copy(camera.position)
     renderer.render(scene,camera)
     if(flight.active) return
-    const other=1-target
+    destinations.forEach(({button,range},i)=>{
+      const current=i===target
+      button.classList.toggle('active',current)
+      const km=centers[i].distanceTo(centers[target])
+      range.textContent=current?'当前':km<1e6?Math.round(km).toLocaleString()+' km':(km/1e8).toFixed(3)+' 亿 km'
+    })
+    $('separation').textContent = target<2?'地月 '+Math.round(centers[1].length()).toLocaleString()+' km':
+      '距地心 '+(centers[target].length()/1e8).toFixed(3)+' 亿 km'
+    $('orbitLabel').textContent=(target<2?'地月系统':'内太阳系')+'　/　DE440s'
+    $('moonLight').hidden=$('lunarReading').hidden=target>=2
+    const other=target<2?1-target:0
     const pos=centers[other].clone().project(camera)
     const ray=centers[other].clone().sub(camera.position).normalize()
     const blocked=ray.dot(direction()) < -Math.sqrt(1-(radii[target]/distance)**2)
-    marker.hidden=!!animation || blocked || pos.z>1 || Math.abs(pos.x)>.91 || Math.abs(pos.y)>.74
+    marker.hidden=target>=2 || !!animation || blocked || pos.z>1 || Math.abs(pos.x)>.91 || Math.abs(pos.y)>.74
     marker.style.left=(pos.x+1)*50+'%'
     marker.style.top=(1-pos.y)*50+'%'
     marker.textContent=names[other]+' ↗'
@@ -177,20 +256,32 @@ export async function create(stars) {
     $('orbitInfo').querySelector('span').textContent=animation?'航行中…':
       '距表面 '+Math.round(distance-radii[target]).toLocaleString()+' km'+(maps[target]?'':' · 纯色示意')
     // Full geometric disk diameters, including bodies outside the viewport.
-    $('diameters').textContent=animation?'':'视直径　'+centers.map((center,i)=>{
+    const details=target<2?[0,1]:[target]
+    $('diameters').textContent=animation?'':'视直径　'+details.map(i=>{
+      const center=centers[i]
       const ratio=radii[i]/camera.position.distanceTo(center)
       const degrees=T.MathUtils.radToDeg(2*Math.asin(ratio))
       return names[i]+' '+degrees.toFixed(3)+'°'
     }).join(' · ')
+    const detail=$('solarDetail')
+    detail.hidden=target<2
+    detail.textContent='半径 '+radii[target].toLocaleString()+' km'+(target===SUN?'　·　自发光示意':
+      '　·　距太阳 '+Math.round(centers[target].distanceTo(centers[SUN])).toLocaleString()+' km')
     $('earth').classList.toggle('active',target===0)
     $('moon').classList.toggle('active',target===1)
   }
+  const viewingDistance=i=>radii[i]*Math.max(3.6,3.4/camera.aspect)
   function preset(i) {
+    if(i>=2) {
+      // View the day side at an oblique angle so the terminator is visible.
+      const back=i===SUN?centers[SUN].clone().normalize().negate():sunlight[i].clone().applyAxisAngle(north,.74)
+      return [Math.atan2(back.y,back.x),Math.asin(back.z),viewingDistance(i)]
+    }
     const back=centers[1].clone().normalize().multiplyScalar(i?1:-1)
     const side=V().crossVectors(north,back).normalize()
-    const angle=Math.min(.49,camera.aspect*.34)
+    const angle=Math.min(.47,camera.aspect*.34)
     back.addScaledVector(side,Math.sign(side.dot(sunlight[i]))*Math.tan(angle)).normalize()
-    return [Math.atan2(back.y,back.x),Math.asin(back.z),radii[i]*Math.max(3.6,3.4/camera.aspect)]
+    return [Math.atan2(back.y,back.x),Math.asin(back.z),viewingDistance(i)]
   }
   function reset() {
     cancelAnimationFrame(animation)
@@ -316,7 +407,12 @@ export async function create(stars) {
   }
   function fly(i) {
     pause()
-    if(animation) return
+    if(animation) reset()
+    if(i>=2 || target>=2) {
+      target=i
+      reset()
+      return
+    }
     if(i===target) return reset()
     const from=target
     target=i
@@ -341,7 +437,7 @@ export async function create(stars) {
   }
   function zoom(factor) {
     if(animation) return
-    distance=T.MathUtils.clamp(distance*factor,radii[target]*1.08,150000)
+    distance=T.MathUtils.clamp(distance*factor,radii[target]*1.08,Math.max(150000,radii[target]*40))
     draw()
   }
   canvas.onwheel=e=>flight.active ? flight.adjust(e.deltaY) : zoom(Math.exp(T.MathUtils.clamp(e.deltaY,-180,180)*.0015))
@@ -365,7 +461,7 @@ export async function create(stars) {
     const ray=new T.Raycaster()
     ray.setFromCamera({x:2*e.clientX/innerWidth-1,y:1-2*e.clientY/innerHeight},camera)
     const hit=ray.intersectObjects(bodies)[0]
-    if(hit && hit.object!==bodies[target]) fly(1-target)
+    if(hit && hit.object!==bodies[target]) fly(bodies.indexOf(hit.object))
   }
   $('near').onclick=()=>zoom(.8)
   $('far').onclick=()=>zoom(1.25)
@@ -375,8 +471,11 @@ export async function create(stars) {
   marker.onclick=()=>fly(1-target)
   function resize() {
     if(!active) return
+    // Keep a whole disk in view on rotation without undoing a manual zoom.
+    const fit=!flight.active && !animation && distance===viewingDistance(target)
     renderer.setSize(innerWidth,innerHeight)
     camera.aspect=innerWidth/innerHeight
+    if(fit) distance=viewingDistance(target)
     camera.updateProjectionMatrix()
     if(distance) draw()
   }

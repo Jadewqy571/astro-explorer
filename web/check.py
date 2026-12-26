@@ -163,7 +163,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert "边界" in page.inner_text("#timeError")
     page.click("#initialTime")
     page.click("#snapshotTime")
-    page.route("**/epoch/*", lambda route: route.fulfill(status=404))
+    page.route("**/epoch/*", lambda route: route.fulfill(status=404), times=1)
     page.click("#prevDay")
     page.wait_for_selector("#timeError", timeout=3000)
     assert page.inner_text("#separation") == original
@@ -180,6 +180,47 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     earth_view = diameters()
     assert abs(earth_view[0] - expected) < .00051
     assert .45 < earth_view[1] < .55
+    # Compare the browser's interpolator with direct DE440s + pck00011
+    # SPICE vectors at 2027-01-01 03:00 UTC, halfway between samples.
+    reference = {
+        "mercury": ([10685658.213, -59264248.445, -32766696.926], [.815966982, .540759321, .204394816]),
+        "venus": ([-84216098.724, 58760092.439, 31768718.064], [.695027830, -.657578313, -.290735409]),
+        "mars": ([-153440725.592, 173580620.951, 83755642.596], [-.105422310, -.908500960, -.404366347]),
+    }
+    states = page.evaluate('''async ids=>{
+      const {planetAt}=await import('/inner.js')
+      const cache=await (await fetch('/inner.json')).json()
+      return ids.map(id=>{
+        const {position,attitude}=planetAt(cache,id,Date.parse('2027-01-01T03:00Z')/1000)
+        return [position.toArray(),position.set(1,0,0).applyQuaternion(attitude).toArray()]
+      })
+    }''', list(reference))
+    for (position, axis), (expected_pos, expected_axis) in zip(states, reference.values()):
+        assert math.dist(position, expected_pos) < .1
+        assert math.dist(axis, expected_axis) < 1e-5
+
+    for body in ("mars", "venus", "mercury", "sun"):
+        page.click("#visit-" + body)
+        page.wait_for_selector("#visit-" + body + " img", timeout=6000)
+        assert body.capitalize() in page.inner_text("#orbitInfo strong")
+        assert page.is_visible("#solarDetail") and not page.is_visible("#lunarReading")
+        assert abs(diameters()[0] - expected) < .00051
+        if body == "mars":
+            distance = page.inner_text("#solarDetail")
+            page.click("#nextDay")
+            page.wait_for_selector("#nextDay:enabled")
+            assert page.inner_text("#solarDetail") != distance
+            page.click("#initialTime")
+            assert page.inner_text("#solarDetail") == distance
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.wait_for_function("!document.querySelector('#destinations').open")
+    assert diameters()[0] < 20
+    page.set_viewport_size({"width": 1280, "height": 720})
+    page.wait_for_selector("#visit-earth")
+    assert abs(diameters()[0] - expected) < .00051
+    page.click("#visit-earth")
+    assert page.is_visible("#lunarReading") and diameters() == earth_view
+
     page.click("#flight")
     page.wait_for_selector("#flightHud")
     def ranges():
@@ -250,6 +291,23 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.keyboard.up("s")
     page.click("#flight")
     assert diameters() == earth_view
+    # Complete an interplanetary trip from Earth and stop at the viewing radius.
+    page.click("#flight")
+    for key, body in [("4", "金星"), ("5", "水星"), ("6", "太阳"), ("3", "火星")]:
+        page.keyboard.press(key)
+        assert page.inner_text("#flightState") == "锁定" + body
+    page.keyboard.down("Shift")
+    page.keyboard.press("c")
+    page.wait_for_function("document.querySelector('#flightState').textContent.includes('已抵达火星')",
+                           timeout=65000)
+    page.keyboard.up("Shift")
+    assert ranges() == [8813] and page.inner_text("#speed") == "0 km/s"
+    assert not page.is_visible("#marsGuide i")
+    page.keyboard.press("r")
+    assert "Mars" in page.inner_text("#orbitInfo strong")
+    assert abs(diameters()[0] - expected) < .00051
+    page.click("#visit-earth")
+    assert diameters() == earth_view
     page.click("#marker")
     page.wait_for_function("document.querySelector('strong').textContent.includes('Moon')", timeout=8000)
     assert page.inner_text("#moonLight") == illumination
@@ -317,6 +375,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert page.locator("#epochPicker").evaluate("el => el.scrollWidth <= el.clientWidth")
     page.press("#epochDate", "Escape")
     assert not page.is_visible("#epochPicker")
+    assert not page.is_visible("#visit-mars")
+    page.click("#destinations summary")
+    page.click("#visit-mars")
+    assert "Mars" in page.inner_text("#orbitInfo strong")
+    assert not page.is_visible("#visit-mars")
     assert not errors, errors
     browser.close()
     server.shutdown()
