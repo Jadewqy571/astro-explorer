@@ -78,6 +78,14 @@ export async function create(stars) {
     const angularRadius=T.MathUtils.radToDeg(Math.asin(radii[0]/toEarth.length()))
     const altitude=T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(toEarth.normalize().dot(up),-1,1)))
     $('earthAltitude').textContent=altitude.toFixed(2)+'°'
+    // Local azimuth increases eastward from lunar north. At zenith or
+    // nadir the horizontal projection vanishes, so there is no bearing.
+    const east=V(-Math.sin(lon),Math.cos(lon),0).applyQuaternion(attitude)
+    const localNorth=V().crossVectors(up,east)
+    const e=toEarth.dot(east), n=toEarth.dot(localNorth)
+    const bearing=T.MathUtils.radToDeg(Math.atan2(e,n))
+    const degrees=Math.round((bearing+360)*100)%36000/100
+    $('earthAzimuth').textContent=Math.hypot(e,n)<1e-10?'未定义':degrees.toFixed(2)+'°'
     // Use unrounded limb clearances above the tangent to the lunar sphere.
     const upper=altitude+horizonDip+angularRadius
     const lower=altitude+horizonDip-angularRadius
