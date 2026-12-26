@@ -273,6 +273,12 @@ async function init() {
   tour(0)
   $("#mode").disabled=false
   $('#notice').hidden=true
+  // A local preview can open a specific destination without starting motion.
+  const id=location.hash.slice(1)
+  if(/^(earth|moon|mars|venus|mercury|sun|jupiter|saturn)$/.test(id)) {
+    await $('#mode').onclick()
+    document.getElementById('visit-'+id)?.click()
+  }
 }
 init().catch(e=>{$('#notice').textContent='星表加载失败，请通过 Web.cmd 启动';console.error(e)})
 

@@ -13,6 +13,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page = browser.new_page(viewport={"width": 1280, "height": 720})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda msg: errors.append(msg.text)
+            if msg.type == "error" and "Shader Error" in msg.text else None)
     page.goto(f"http://127.0.0.1:{server.server_port}/")
     page.wait_for_function("points.length>0", timeout=5000)
     for button in page.locator("nav button").all()[::-1]:
@@ -180,18 +182,23 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     earth_view = diameters()
     assert abs(earth_view[0] - expected) < .00051
     assert .45 < earth_view[1] < .55
-    # Compare the browser's interpolator with direct DE440s + pck00011
-    # SPICE vectors at 2027-01-01 03:00 UTC, halfway between samples.
+    # Direct DE440s + pck00011 SPICE vectors, halfway between samples at
+    # 2027-01-01 03:00 UTC (inner) and 01:30 UTC (giants).
     reference = {
         "mercury": ([10685658.213, -59264248.445, -32766696.926], [.815966982, .540759321, .204394816]),
         "venus": ([-84216098.724, 58760092.439, 31768718.064], [.695027830, -.657578313, -.290735409]),
         "mars": ([-153440725.592, 173580620.951, 83755642.596], [-.105422310, -.908500960, -.404366347]),
+        "jupiter": ([-597145767.130, 481439560.858, 220893865.342], [-.873964571, -.433040961, -.220593415]),
+        "saturn": ([1364424621.109, 335103835.029, 79650400.202], [-.085930954, -.993036853, .080583370]),
     }
     states = page.evaluate('''async ids=>{
       const {planetAt}=await import('/inner.js')
-      const cache=await (await fetch('/inner.json')).json()
+      const inner=await (await fetch('/inner.json')).json()
+      const giants=await (await fetch('/giants.json')).json()
       return ids.map(id=>{
-        const {position,attitude}=planetAt(cache,id,Date.parse('2027-01-01T03:00Z')/1000)
+        const cache=id in inner.bodies?inner:giants
+        const time=cache===inner?'03:00':'01:30'
+        const {position,attitude}=planetAt(cache,id,Date.parse('2027-01-01T'+time+'Z')/1000)
         return [position.toArray(),position.set(1,0,0).applyQuaternion(attitude).toArray()]
       })
     }''', list(reference))
@@ -199,7 +206,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
         assert math.dist(position, expected_pos) < .1
         assert math.dist(axis, expected_axis) < 1e-5
 
-    for body in ("mars", "venus", "mercury", "sun"):
+    for body in ("mars", "venus", "mercury", "jupiter", "sun"):
         page.click("#visit-" + body)
         page.wait_for_selector("#visit-" + body + " img", timeout=6000)
         assert body.capitalize() in page.inner_text("#orbitInfo strong")
@@ -293,7 +300,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert diameters() == earth_view
     # Complete an interplanetary trip from Earth and stop at the viewing radius.
     page.click("#flight")
-    for key, body in [("4", "金星"), ("5", "水星"), ("6", "太阳"), ("3", "火星")]:
+    for key, body in [("4", "金星"), ("5", "水星"), ("6", "太阳"), ("7", "木星"), ("3", "火星")]:
         page.keyboard.press(key)
         assert page.inner_text("#flightState") == "锁定" + body
     page.keyboard.down("Shift")
@@ -308,6 +315,53 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     assert abs(diameters()[0] - expected) < .00051
     page.click("#visit-earth")
     assert diameters() == earth_view
+    # The initial line to Saturn is blocked by Earth. Cruise must detour
+    # without clipping the Earth or stopping at the old 500 million km limit.
+    page.click("#flight")
+    page.keyboard.press("8")
+    assert ranges()[0] > 1_000_000_000
+    page.keyboard.down("Shift")
+    page.keyboard.press("c")
+    page.wait_for_function("document.querySelector('#flightState').textContent.includes('绕行地球')",
+                           timeout=4000)
+    page.wait_for_function("document.querySelector('#flightState').textContent.includes('已抵达土星')",
+                           timeout=85000)
+    page.keyboard.up("Shift")
+    assert ranges() == [273690] and page.inner_text("#speed") == "0 km/s"
+    page.keyboard.press("r")
+    assert page.is_visible("#ringStart")
+    page.wait_for_selector("#visit-saturn img")
+    page.click("#home")
+    before_pass = page.inner_text("#solarDetail")
+    page.click("#playTime")
+    page.click("#ringStart")
+    assert page.get_attribute("#playTime", "aria-pressed") == "false"
+    page.click("#ringPause")
+    page.fill("#ringProgress", "500")
+    assert page.inner_text("#ringHeight") == "距环面 0 km"
+    assert page.inner_text("#ringPhase") == "卡西尼环缝"
+    page.click("#flight")
+    # Midpoint is 119,775 km from the center, inside the Cassini Division.
+    assert ranges() == [119775 - 58232]
+    assert page.inner_text("#ringRange") == "卡西尼环缝 · 环面附近"
+    page.keyboard.down("w")
+    page.wait_for_function("document.querySelector('#speed').textContent !== '0 km/s'")
+    assert 0 < int(page.inner_text("#speed").split()[0].replace(",", "")) < 1600
+    page.keyboard.up("w")
+    page.keyboard.press("x")
+    page.keyboard.press("r")
+    assert "Saturn" in page.inner_text("#orbitInfo strong")
+    page.click("#initialTime")
+    page.click("#ringStart")
+    page.fill("#ringProgress", "990")
+    assert page.inner_text("#ringPhase") == "已穿过环面"
+    page.click("#ringPause")
+    page.wait_for_selector("#ringPanel", state="hidden", timeout=3000)
+    assert page.inner_text("#solarDetail") != before_pass
+    page.click("#home")
+    assert page.inner_text("#solarDetail") == before_pass
+    page.click("#visit-earth")
+    assert not page.is_visible("#ringStart")
     page.click("#marker")
     page.wait_for_function("document.querySelector('strong').textContent.includes('Moon')", timeout=8000)
     assert page.inner_text("#moonLight") == illumination
@@ -380,6 +434,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Viewer) as server, sync_playwright() 
     page.click("#visit-mars")
     assert "Mars" in page.inner_text("#orbitInfo strong")
     assert not page.is_visible("#visit-mars")
+    page.click("#destinations summary")
+    page.click("#visit-saturn")
+    page.click("#ringStart")
+    assert page.locator("#ringPanel").evaluate("el=>el.scrollWidth <= el.clientWidth")
+    page.keyboard.press("Escape")
+    assert not page.is_visible("#ringPanel")
+    page.goto(f"http://127.0.0.1:{server.server_port}/#saturn")
+    page.reload()
+    page.wait_for_selector("#ringStart", timeout=8000)
+    assert "Saturn" in page.inner_text("#orbitInfo strong")
+    assert not page.is_visible("#ringPanel")
     assert not errors, errors
     browser.close()
     server.shutdown()

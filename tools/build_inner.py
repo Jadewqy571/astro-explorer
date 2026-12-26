@@ -1,4 +1,4 @@
-"""Export six-hourly heliocentric J2000 states and body-to-J2000 attitudes."""
+"""Export heliocentric J2000 states and body-to-J2000 attitudes."""
 import hashlib
 import json
 import math
@@ -18,12 +18,19 @@ def main():
     for path in files:
         spice.furnsh(str(path))
     times = json.loads((ROOT / 'data/ephemeris.json').read_bytes())
-    start, end, step = int(times['start_unix']), int(times['end_unix']), 21600
+    start, end = int(times['start_unix']), int(times['end_unix'])
+    export(files, start, end, 'inner', 21600, [('mercury', 199), ('venus', 299), ('mars', 4)])
+    # The giants turn by more than half a revolution in 6 h. Use 3 h so
+    # shortest-path quaternion interpolation follows their true rotation.
+    export(files, start, end, 'giants', 10800, [('jupiter', 5), ('saturn', 6)])
+
+
+def export(files, start, end, output, step, targets):
     result = dict(start=start, end=end, step=step, frame='J2000', observer='SUN',
                   units='km, km/s, xyzw', correction='NONE',
                   hashes={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files},
                   bodies={})
-    for name, target in [('mercury', 199), ('venus', 299), ('mars', 4)]:
+    for name, target in targets:
         def state(timestamp):
             t = et(timestamp)
             position = spice.spkez(target, t, 'J2000', 'NONE', 10)[0]
@@ -47,7 +54,7 @@ def main():
             raise ValueError('Interpolation exceeds tolerance')
         result['bodies'][name] = dict(target=target, maxErrorKm=distance_error,
                                       maxRotationElementError=rotation_error, rows=rows)
-    (ROOT / 'data/inner.json').write_text(json.dumps(result, separators=(',', ':')), encoding='utf8')
+    (ROOT / 'data' / (output + '.json')).write_text(json.dumps(result, separators=(',', ':')), encoding='utf8')
 
 
 if __name__ == '__main__':

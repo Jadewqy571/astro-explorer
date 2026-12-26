@@ -7,6 +7,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FILES = {
+    "/saturn.js": (HERE / "saturn.js", "text/javascript"),
+    "/giants.json": (HERE.parent / "data/giants.json", "application/json"),
+    "/textures/2k_saturn_ring_alpha.png": (HERE / "textures/2k_saturn_ring_alpha.png", "image/png"),
     "/inner.js": (HERE / "inner.js", "text/javascript"),
     "/inner.json": (HERE.parent / "data/inner.json", "application/json"),
     "/flight.js": (HERE / "flight.js", "text/javascript"),
@@ -14,7 +17,7 @@ FILES = {
     "/three.module.min.js": (HERE / "three.module.min.js", "text/javascript"),
     "/snapshot.json": (HERE / "snapshot.json", "application/json"),
     **{f"/textures/2k_{name}.jpg": (HERE / f"textures/2k_{name}.jpg", "image/jpeg")
-       for name in ("mercury", "venus_atmosphere", "mars", "sun", "earth_daymap")},
+       for name in ("mercury", "venus_atmosphere", "mars", "sun", "earth_daymap", "jupiter", "saturn")},
     "/moon.jpg": (HERE.parent / "data/moon.jpg", "image/jpeg"),
     "/": (HERE / "index.html", "text/html; charset=utf-8"),
     "/sky.js": (HERE / "sky.js", "text/javascript; charset=utf-8"),

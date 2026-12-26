@@ -1,16 +1,47 @@
-import {bodies as catalog, SUN} from './inner.js'
+import {bodies as catalog, SUN, SATURN} from './inner.js'
 import * as T from './three.module.min.js'
 
 const $ = id => document.getElementById(id)
 const vec = () => new T.Vector3()
 const keys = new Set(['KeyW','KeyS','KeyA','KeyD','Space','KeyQ','ShiftLeft','ShiftRight'])
 const factors = [.1,.25,.5,1,1.5,2,3,4]
-const limit = 500000000 // km from Earth
-const maxRate = 30000000 // time-compressed virtual flight, km/s
+const limit = 2000000000 // km from Earth
+const maxRate = 100000000 // time-compressed virtual flight, km/s
 
-export function createFlight(camera, canvas, centers, radii, draw, orbitHere) {
+// For hands-off cruise, steer to the near corner of a safety box around
+// the first intervening sphere. The camera stays locked on the destination.
+function routeAround(pos,centers,safeRadius,lock,heading) {
+  heading.subVectors(centers[lock],pos)
+  let nearest=heading.length(), obstacle=-1
+  heading.normalize()
+  const lateral=vec()
+  for(const [i,center] of centers.entries()) {
+    if(i===lock) continue
+    const offset=center.clone().sub(pos)
+    const along=offset.dot(heading)
+    if(along<=0 || along>=nearest) continue
+    const away=offset.negate().addScaledVector(heading,along)
+    if(away.length()>=safeRadius[i]*1.8) continue
+    obstacle=i
+    nearest=along
+    lateral.copy(away)
+  }
+  if(obstacle<0) return -1
+  const miss=lateral.length(), buffer=safeRadius[obstacle]*1.8
+  // On an exact centerline either side is valid. Pick a stable tangent.
+  if(miss<1e-5) {
+    lateral.set(0,0,1)
+    if(Math.abs(heading.z)>.9) lateral.set(1,0,0)
+    lateral.cross(heading)
+  }
+  heading.multiplyScalar(Math.max(-.3*buffer,nearest-buffer))
+    .addScaledVector(lateral.normalize(),buffer-miss).normalize()
+  return obstacle
+}
+
+export function createFlight(camera, canvas, centers, radii, draw, orbitHere, locateRing) {
   const safeRadius=radii.map((r,i)=>r+(i===SUN?10000:25))
-  const nearby=()=>centers.findIndex((c,i)=>pos.distanceTo(c)<=radii[i]*5)
+  const nearby=()=>centers.findIndex((c,i)=>pos.distanceTo(c)<=radii[i]*(i===SATURN?6:5))
   const arrivalText=i=>'已抵达'+catalog[i].name+' · R 环绕 · W 靠近'
   const held = new Set()
   const pos = camera.position
@@ -41,7 +72,7 @@ export function createFlight(camera, canvas, centers, radii, draw, orbitHere) {
     $('pilotDestinations').append(button)
     return range
   })
-  let cruise=false, roll=0, fade, wheel=0, previousWheel=0
+  let cruise=false, obstacle=-1, roll=0, fade, wheel=0, previousWheel=0
   $('steady').checked=matchMedia('(prefers-reduced-motion: reduce)').matches
   function hints() {
     clearTimeout(fade)
@@ -87,17 +118,23 @@ export function createFlight(camera, canvas, centers, radii, draw, orbitHere) {
       node.hidden=!shown.includes(i)
       if(!node.hidden) guide(centers[i],i)
     })
+    const ring=locateRing(pos)
+    const side=ring.height>0?'北侧':'南侧'
+    $('ringRange').textContent=ring.distance>60000?'':ring.zone+' · '+
+      (Math.abs(ring.height)<.5?'环面附近':'环面'+side+' '+format(Math.abs(ring.height))+' km')
     const actual=velocity.length()
     $('speed').textContent=format(actual)+' km/s'
     $('speedFill').style.transform='scaleX('+Math.log1p(actual)/Math.log1p(maxRate)+')'
     $('multiplier').textContent=(cruise?'巡航':'自动调速')+' ×'+factors[speed]*(boost()?3:1)
     $('flightRange').textContent=shown.map(i=>catalog[i].name+' '+format(distances[i])+' km').join('　')
-    $('flightState').textContent=warning || (lock>=0?'锁定'+catalog[lock].name:'自由飞行')
+    const detour=cruise && lock>=0 && obstacle>=0?'绕行'+catalog[obstacle].name+' · ':''
+    $('flightState').textContent=warning || detour+(lock>=0?'锁定'+catalog[lock].name:'自由飞行')
     $('mouseHelp').textContent=captured()?'鼠标转向 · Esc 释放':'点击星空接管鼠标 · 也可按住左键拖动'
   }
   function stop() {
     held.clear()
     cruise=false
+    obstacle=-1
     velocity.setScalar(0)
     roll=0
     camera.fov=baseFov
@@ -157,20 +194,29 @@ export function createFlight(camera, canvas, centers, radii, draw, orbitHere) {
     const desired=camera.getWorldDirection(vec()).multiplyScalar(forward)
       .addScaledVector(vec().setFromMatrixColumn(camera.matrixWorld,0),strafe)
       .addScaledVector(vec().setFromMatrixColumn(camera.matrixWorld,1),axis('Space','KeyQ'))
+    const guided=cruise && lock>=0 && !strafe && !axis('Space','KeyQ')
+    obstacle=guided?routeAround(pos,centers,safeRadius,lock,desired):-1
     const moving=desired.lengthSq()>0
     const clearance=Math.min(...centers.map((c,i)=>pos.distanceTo(c)-safeRadius[i]))
     // Keep the original response near Earth and the Moon. Beyond this region,
     // allow much faster transit but reduce speed again on approach.
-    const approach=cruise && lock>=2 ? 3.6*radii[lock] : 0
+    const approach=cruise && lock>=2 ? (lock===SATURN?5.7:3.6)*radii[lock] : 0
     const remaining=approach ? pos.distanceTo(centers[lock])-approach : Infinity
     if(remaining<=0) {
       warning=arrivalText(lock)
       return stop()
     }
-    const gap=Math.max(0,Math.min(clearance,remaining))
+    // Slow a manual pass near the ring plane without making it a solid wall.
+    const ringGap=guided?Infinity:locateRing(pos).distance+1200
+    const gap=Math.max(0,Math.min(clearance,remaining,ringGap))
     const rate=Math.min(maxRate,(70+gap*.85+Math.max(0,gap-500000)*.95)*factors[speed]*(boost()?3:1))
     // Exponential response keeps acceleration consistent at different refresh rates.
-    velocity.lerp(desired.normalize().multiplyScalar(rate),1-Math.exp(-dt/(moving ? .14 : .045)))
+    const response=1-Math.exp(-dt/(moving ? .14 : .045))
+    if(guided) {
+      // Smooth the speed independently so a boosted turn cannot cut the corner.
+      const speedNow=T.MathUtils.lerp(velocity.length(),rate,response)
+      velocity.copy(desired).multiplyScalar(speedNow)
+    } else velocity.lerp(desired.normalize().multiplyScalar(rate),response)
     velocity.clampLength(0,Math.min(rate*1.12,maxRate))
     if(!moving && velocity.length()<.5) velocity.setScalar(0)
     if(velocity.lengthSq()) {
@@ -209,6 +255,7 @@ export function createFlight(camera, canvas, centers, radii, draw, orbitHere) {
   }
   function aim(i) {
     lock=i
+    obstacle=-1
     warning=''
     draw()
   }
@@ -271,7 +318,7 @@ export function createFlight(camera, canvas, centers, radii, draw, orbitHere) {
       const forward=camera.getWorldDirection(vec())
       const score=centers.map(c=>c.clone().sub(pos).normalize().dot(forward))
       aim(lock>=0?-1:score.indexOf(Math.max(...score)))
-    } else if(/^Digit[1-6]$/.test(e.code)) aim(Number(e.code.slice(-1))-1)
+    } else if(/^Digit[1-8]$/.test(e.code)) aim(Number(e.code.slice(-1))-1)
   })
   window.addEventListener('keyup',e=>{
     if(active && held.delete(e.code)) {

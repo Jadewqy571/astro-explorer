@@ -1,16 +1,20 @@
 import * as T from './three.module.min.js'
 
-// Flight keys are stable: Earth, Moon, Mars, Venus, Mercury, Sun.
+// Flight keys are stable: Earth, Moon, Mars, Venus, Mercury, Sun, Jupiter, Saturn.
 export const bodies = [
   {id:'earth', name:'地球', radius:6371, texture:'earth_daymap'},
   {id:'moon', name:'月球', radius:1737.4},
   {id:'mars', name:'火星', radius:3389.5, texture:'mars'},
   {id:'venus', name:'金星', radius:6051.8, texture:'venus_atmosphere'},
   {id:'mercury', name:'水星', radius:2439.7, texture:'mercury'},
-  {id:'sun', name:'太阳', radius:695700, texture:'sun'}
+  {id:'sun', name:'太阳', radius:695700, texture:'sun'},
+  {id:'jupiter', name:'木星', radius:69911, texture:'jupiter'},
+  {id:'saturn', name:'土星', radius:58232, texture:'saturn'}
 ]
 export const SUN = 5
-export const PLANETS = [2,3,4]
+export const JUPITER = 6
+export const SATURN = 7
+export const PLANETS = [2,3,4,JUPITER,SATURN]
 
 // Hermite position using km and km/s. Rotation is IAU body frame -> J2000.
 export function planetAt(cache, id, unix) {

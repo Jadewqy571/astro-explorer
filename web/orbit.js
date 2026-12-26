@@ -1,4 +1,5 @@
-import {bodies as catalog, SUN, PLANETS, planetAt, corona} from './inner.js'
+import {bodies as catalog, SUN, JUPITER, SATURN, PLANETS, planetAt, corona} from './inner.js'
+import {createRings, ringPass, ringShadow} from './saturn.js'
 import {createFlight} from './flight.js'
 import * as T from './three.module.min.js'
 
@@ -11,7 +12,7 @@ const names = catalog.map(b=>b.name)
 const titles = catalog.map(b=>b.name+'　'+b.id[0].toUpperCase()+b.id.slice(1))
 
 export async function create(stars) {
-  const [initial,cache] = await Promise.all(['/snapshot.json','/inner.json'].map(async url=>{
+  const [initial,cache,giants] = await Promise.all(['/snapshot.json','/inner.json','/giants.json'].map(async url=>{
     const response=await fetch(url)
     if(!response.ok) throw new Error('Missing '+url)
     return response.json()
@@ -32,15 +33,18 @@ export async function create(stars) {
     displayTime()
   }
   const scene = new T.Scene()
-  const camera = new T.PerspectiveCamera(50,1,10,2000000000)
+  const camera = new T.PerspectiveCamera(50,1,10,5000000000)
   camera.up.copy(north)
   const renderer = new T.WebGLRenderer({canvas,alpha:true,antialias:true})
   renderer.setPixelRatio(Math.min(1.5,devicePixelRatio))
   const loader = new T.TextureLoader()
+  const rings=createRings(loader,sunlight[SATURN],draw)
+  scene.add(rings.mesh)
   const maps = catalog.map(b=>b.texture?'/textures/2k_'+b.texture+'.jpg':'/moon.jpg')
   const bodies = radii.map((radius,i)=>{
     const shader = new T.ShaderMaterial({
-      uniforms:{surface:{value:null},ready:{value:false},sun:{value:sunlight[i]}},
+      uniforms:{surface:{value:null},ready:{value:false},sun:{value:sunlight[i]},
+        ...(i===SATURN?rings.uniforms:{})},
       vertexShader:`
         varying vec2 st;
         varying vec3 n,p,eyeNormal;
@@ -54,6 +58,7 @@ export async function create(stars) {
           gl_Position=projectionMatrix*pos;
         }`,
       fragmentShader:`
+        ${i===SATURN?ringShadow:''}
         uniform sampler2D surface;
         uniform bool ready;
         uniform vec3 sun;
@@ -64,10 +69,12 @@ export async function create(stars) {
           float day=max(0.,dot(N,sun));
           vec3 albedo=ready?texture2D(surface,st).rgb:vec3(.52);
           float edge=1.-clamp(dot(normalize(eyeNormal),normalize(-p)),0.,1.);
-          vec3 rgb=albedo*(.105+1.11*sqrt(day));
+          vec3 rgb=albedo*(.105+${i>=JUPITER?'.91':'1.11'}*sqrt(day));
           ${i===0?'rgb+=vec3(.22,.59,.99)*pow(edge,3.)*(.36+day);':''}
           ${i===2?'rgb+=vec3(.8,.34,.15)*pow(edge,5.)*(.09+day*.5);':''}
           ${i===3?'rgb+=vec3(.9,.65,.38)*pow(edge,3.)*(.15+day*.5);':''}
+          ${i===JUPITER?'rgb+=vec3(.28,.27,.23)*pow(edge,3.)*(.15+day);':''}
+          ${i===SATURN?'rgb=rgb*shadow(N,sun)+vec3(.52,.38,.20)*pow(edge,4.)*(.1+day);':''}
           ${i===SUN?'rgb=(albedo*1.14+vec3(.16,.065,.02))*(1.-.34*edge);':''}
           gl_FragColor=vec4(rgb,1.);
         }`
@@ -132,10 +139,11 @@ export async function create(stars) {
     centers[SUN].copy(sun)
     halo.position.copy(sun)
     for(const i of PLANETS) {
-      const state=planetAt(cache,catalog[i].id,data.unix)
+      const state=planetAt(i>=JUPITER?giants:cache,catalog[i].id,data.unix)
       centers[i].copy(state.position).add(sun)
       bodies[i].quaternion.copy(state.attitude)
     }
+    rings.align(centers[SATURN],bodies[SATURN].quaternion)
     centers.forEach((center,i)=>sunlight[i].copy(sun).sub(center).normalize())
     const moonToEarth = centers[1].clone().negate().normalize()
     const cosPhase = T.MathUtils.clamp(sunlight[1].dot(moonToEarth),-1,1)
@@ -156,7 +164,7 @@ export async function create(stars) {
   const xyz=[], brightness=[]
   for(const star of stars) {
     if(star.mag>7) continue
-    xyz.push(...star.vec.map(x=>x*1700000000))
+    xyz.push(...star.vec.map(x=>x*4200000000))
     brightness.push(Math.max(.13,Math.min(1,(7.5-star.mag)/6)))
   }
   geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3))
@@ -174,9 +182,10 @@ export async function create(stars) {
         gl_FragColor=vec4(.84,.91,1.,intensity*(1.-smoothstep(.18,.5,r)));
       }`,transparent:true,depthWrite:false
   }))
+  sky.renderOrder=-1
   scene.add(sky)
 
-  let target=0, distance, lon, lat, drag, animation, active=false
+  let target=0, distance, lon, lat, drag, animation, tour, active=false
   const focus=V()
   const marker=$('marker')
   const direction=()=>V(Math.cos(lat)*Math.cos(lon),Math.cos(lat)*Math.sin(lon),Math.sin(lat))
@@ -188,7 +197,7 @@ export async function create(stars) {
     const icon=document.createElement('i')
     const label=document.createElement('span')
     const range=document.createElement('small')
-    icon.style.backgroundColor=['#579ed9','#acaeaf','#ed8656','#f6c475','#b8a592','#ffab38'][i]
+    icon.style.backgroundColor=['#579ed9','#acaeaf','#ed8656','#f6c475','#b8a592','#ffab38','#ce966e','#e0be88'][i]
     label.textContent=name
     button.append(icon,label,range)
     button.onclick=()=>{ if(compact.matches) menu.open=false; fly(i) }
@@ -207,18 +216,27 @@ export async function create(stars) {
     distance=Math.max(offset.length(),radii[i]*1.08)
     flight.leave()
   }
-  const flight=createFlight(camera,canvas,centers,radii,draw,orbitHere)
+  const flight=createFlight(camera,canvas,centers,radii,draw,orbitHere,rings.locate)
   $('flight').onclick=()=>{
     if(flight.active) return flight.leave()
     pause()
     if(animation) reset()
+    if(tour) closeTour()
     drag=null
     flight.enter()
   }
   function draw() {
     if(!active) return
     if(flight.active) flight.update()
-    else {
+    else if(tour) {
+      const pass=route(tour.t)
+      camera.position.copy(focus).add(pass.eye)
+      camera.lookAt(pass.look.add(focus))
+      const altitude=Math.abs(pass.height)
+      $('ringHeight').textContent='距环面 '+Math.round(altitude).toLocaleString()+' km'
+      $('ringPhase').textContent=altitude<1?'卡西尼环缝':tour.t<.5?'飞向卡西尼环缝':'已穿过环面'
+      $('ringProgress').value=Math.round(tour.t*1000)
+    } else {
       camera.position.copy(focus).addScaledVector(direction(),distance)
       camera.lookAt(focus)
     }
@@ -229,11 +247,13 @@ export async function create(stars) {
       nearest=Math.min(nearest,d-radii[i])
       if(d<radii[i]*1500 || i===SUN) loadSurface(i)
     })
-    camera.near=Math.max(10,nearest*.08)
+    // A low pass over the rings can be much closer than the cloud tops.
+    const ringDistance=rings.locate(camera.position).distance
+    camera.near=Math.max(10,Math.min(nearest,ringDistance)*.08)
     camera.updateProjectionMatrix()
     sky.position.copy(camera.position)
     renderer.render(scene,camera)
-    if(flight.active) return
+    if(flight.active || tour) return
     destinations.forEach(({button,range},i)=>{
       const current=i===target
       button.classList.toggle('active',current)
@@ -242,7 +262,8 @@ export async function create(stars) {
     })
     $('separation').textContent = target<2?'地月 '+Math.round(centers[1].length()).toLocaleString()+' km':
       '距地心 '+(centers[target].length()/1e8).toFixed(3)+' 亿 km'
-    $('orbitLabel').textContent=(target<2?'地月系统':'内太阳系')+'　/　DE440s'
+    $('orbitLabel').textContent=(target<2?'地月系统':target>=JUPITER?'外太阳系':'内太阳系')+'　/　DE440s'
+    $('ringStart').hidden=target!==SATURN
     $('moonLight').hidden=$('lunarReading').hidden=target>=2
     const other=target<2?1-target:0
     const pos=centers[other].clone().project(camera)
@@ -267,14 +288,21 @@ export async function create(stars) {
     detail.hidden=target<2
     detail.textContent='半径 '+radii[target].toLocaleString()+' km'+(target===SUN?'　·　自发光示意':
       '　·　距太阳 '+Math.round(centers[target].distanceTo(centers[SUN])).toLocaleString()+' km')
+    if(target===SATURN) {
+      const tilt=T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(direction().dot(rings.pole),-1,1)))
+      detail.textContent+='\n视点相对环面 '+(Math.abs(tilt)<.05?0:tilt).toFixed(1)+'°'
+    }
     $('earth').classList.toggle('active',target===0)
     $('moon').classList.toggle('active',target===1)
   }
-  const viewingDistance=i=>radii[i]*Math.max(3.6,3.4/camera.aspect)
+  const viewingDistance=i=>radii[i]*(i===SATURN?
+    Math.max(5.7,6.9/camera.aspect):Math.max(3.6,3.4/camera.aspect))
+  const route=t=>ringPass(rings.pole,sunlight[SATURN],viewingDistance(SATURN),t)
   function preset(i) {
     if(i>=2) {
       // View the day side at an oblique angle so the terminator is visible.
-      const back=i===SUN?centers[SUN].clone().normalize().negate():sunlight[i].clone().applyAxisAngle(north,.74)
+      const back=i===SATURN?route(0).eye.normalize():
+        i===SUN?centers[SUN].clone().normalize().negate():sunlight[i].clone().applyAxisAngle(north,.74)
       return [Math.atan2(back.y,back.x),Math.asin(back.z),viewingDistance(i)]
     }
     const back=centers[1].clone().normalize().multiplyScalar(i?1:-1)
@@ -290,6 +318,58 @@ export async function create(stars) {
     ;[lon,lat,distance]=preset(target)
     draw()
   }
+  function pauseTour() {
+    cancelAnimationFrame(tour.frame)
+    tour.frame=null
+    $('ringPause').textContent='继续'
+  }
+  function closeTour() {
+    pauseTour()
+    tour=null
+    $('orbit').classList.remove('touring')
+    $('flight').textContent='自由飞行 ↗'
+  }
+  function finishTour() {
+    // Keep the current viewpoint, including the side of the ring plane.
+    const offset=camera.position.clone().sub(focus)
+    lon=Math.atan2(offset.y,offset.x)
+    lat=Math.atan2(offset.z,Math.hypot(offset.x,offset.y))
+    distance=offset.length()
+    closeTour()
+    draw()
+  }
+  function playTour() {
+    let last=performance.now()
+    function frame(now) {
+      tour.t=Math.min(1,tour.t+T.MathUtils.clamp(now-last,0,150)/16000)
+      last=now
+      draw()
+      if(tour.t===1) return finishTour()
+      tour.frame=requestAnimationFrame(frame)
+    }
+    $('ringPause').textContent='暂停'
+    tour.frame=requestAnimationFrame(frame)
+  }
+  $('ringStart').onclick=()=>{
+    if(target!==SATURN || flight.active || tour) return
+    pause()
+    drag=null
+    tour={t:0,frame:null}
+    $('orbit').classList.add('touring')
+    $('flight').textContent='接管飞行 ↗'
+    draw()
+    playTour()
+  }
+  $('ringPause').onclick=()=>tour.frame?pauseTour():playTour()
+  $('ringEnd').onclick=finishTour
+  $('ringProgress').oninput=()=>{
+    pauseTour()
+    tour.t=Number($('ringProgress').value)/1000
+    draw()
+  }
+  window.addEventListener('keydown',event=>{
+    if(tour && event.key==='Escape') finishTour()
+  })
   // Interpolate between adjacent hourly samples, never beyond the last one.
   function interpolate(track, unix) {
     const index=Math.floor((unix-track[0].unix)/3600)
@@ -351,12 +431,16 @@ export async function create(stars) {
     }
   }
   play.onclick=()=>playback ? pause() : startPlayback()
-  document.addEventListener('visibilitychange',()=>{if(document.hidden) pause()})
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden) return
+    pause()
+    if(tour) pauseTour()
+  })
 
   async function changeTime(unix) {
     pause()
     $('timeError').textContent=''
-    const buttons = [$('flight'), play, $('prevDay'), $('nextDay'), $('initialTime'), $('chooseTime')]
+    const buttons = [$('flight'), $('ringStart'), play, $('prevDay'), $('nextDay'), $('initialTime'), $('chooseTime')]
     buttons.forEach(button=>button.disabled=true)
     try {
       let sample=initial
@@ -436,13 +520,13 @@ export async function create(stars) {
     tick(start)
   }
   function zoom(factor) {
-    if(animation) return
+    if(animation || tour) return
     distance=T.MathUtils.clamp(distance*factor,radii[target]*1.08,Math.max(150000,radii[target]*40))
     draw()
   }
   canvas.onwheel=e=>flight.active ? flight.adjust(e.deltaY) : zoom(Math.exp(T.MathUtils.clamp(e.deltaY,-180,180)*.0015))
   canvas.onpointerdown=e=>{
-    if(flight.active || animation || e.button || drag) return
+    if(flight.active || animation || tour || e.button || drag) return
     canvas.setPointerCapture(e.pointerId)
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,lon,lat}
   }
@@ -483,6 +567,7 @@ export async function create(stars) {
   return enabled=>{
     active=enabled
     if(!enabled) {
+      if(tour) closeTour()
       flight.leave()
       pause()
       drag=null
